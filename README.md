@@ -38,7 +38,7 @@ Since Chrome 136, [external programs can no longer control your normal Chrome pr
 Notes:
 
 - The extension only talks to the local app, and every read uses a new random token.
-- Gemini Notebook usage is read by calling the page's own usage RPC from inside the signed-in tab, so no menu needs to be opened. The page token is read fresh each time and never stored.
+- Gemini Notebook usage and Google Flow credits are read by calling the page's own RPC from inside the signed-in tab, so no menu needs to be opened. The page token is read fresh each time and never stored.
 - Antigravity usage is read by keeping a copy of the response the page itself receives from its quota API (`GetUserQuotaSummary`), so it works in a background tab. Cookies and tokens are never touched.
 - Some menus (Google Flow, Higgsfield, and Gemini Notebook as a fallback) are opened automatically. The extension only opens menus; it never changes settings or claims offers.
 - When a Google button ignores script-generated clicks, the extension sends a real mouse click through the Chrome debugger API. Chrome shows a "started debugging this browser" bar for a few seconds while this happens.

@@ -101,6 +101,17 @@ AG_SETTINGS = '[[null,"Google AI Pro",null,[1]]]'
 HTML_NB_RPC = """<html><head><script>window.WIZ_global_data = {SNlM0e: "test-at-token", FdrFJe: "123", cfb2h: "boq_test"};
 </script></head><body><h1>Gemini Notebook</h1><div>閱讀進度 80%</div></body></html>"""
 NB_RPC_CALLS = []
+# Google Flow 首頁：點數要呼叫 batchexecute 的 nzlxg RPC 才拿得到（不用點頭像選單）
+HTML_FLOW_RPC = """<html><head><script>window.WIZ_global_data = {SNlM0e: "test-at-token", FdrFJe: "456", cfb2h: "boq_flow"};
+</script></head><body><header><span>Google Flow</span></header><main><h1>Meet the new image editor</h1></main></body></html>"""
+
+
+def flow_rpc_response() -> str:
+    import json as _json
+    import time as _time
+    data = [1050, 1, 2, 2, None, 1050, [int(_time.time()) + 17 * 86400, 70000000]]
+    line = _json.dumps([["wrb.fr", "nzlxg", _json.dumps(data), None, None, None, "generic"], ["di", 276]])
+    return ")]}'\n\n" + str(len(line)) + "\n" + line + "\n25\n[[\"e\",4,null,null,184]]\n"
 
 
 def nb_rpc_response() -> str:
@@ -148,9 +159,16 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
         NB_RPC_CALLS.append((u.path, q, form))
-        ok = (u.path == "/_/LabsTailwindUi/data/batchexecute" and q.get("rpcids") == ["EylDcb"]
-              and form.get("at") == ["test-at-token"] and "EylDcb" in form.get("f.req", [""])[0])
-        data = (nb_rpc_response() if ok else "bad request").encode()
+        good_at = form.get("at") == ["test-at-token"]
+        if (u.path == "/_/LabsTailwindUi/data/batchexecute" and q.get("rpcids") == ["EylDcb"] and good_at
+                and "EylDcb" in form.get("f.req", [""])[0]):
+            ok, text = True, nb_rpc_response()
+        elif (u.path == "/_/AiSandboxAngularFrontend/data/batchexecute" and q.get("rpcids") == ["nzlxg"] and good_at
+                and form.get("f.req") == ['[[["nzlxg","[]",null,"generic"]]]']):
+            ok, text = True, flow_rpc_response()
+        else:
+            ok, text = False, "bad request"
+        data = text.encode()
         self.send_response(200 if ok else 400)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
@@ -166,6 +184,8 @@ class Handler(BaseHTTPRequestHandler):
             body, status, extra = HTML_NOTEBOOK, 200, {}
         elif self.path == "/notebook-app":
             body, status, extra = HTML_NOTEBOOK_APP, 200, {}
+        elif self.path == "/flowrpc":
+            body, status, extra = HTML_FLOW_RPC, 200, {}
         elif self.path == "/nbrpc":
             body, status, extra = HTML_NB_RPC, 200, {}
         elif self.path == "/ag":

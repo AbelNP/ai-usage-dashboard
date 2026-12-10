@@ -36,7 +36,27 @@ const RPC_READERS = {
     path: "/_/LabsTailwindUi/data/batchexecute",
     format: formatNotebookUsage,
   },
+  flow: {
+    rpcid: "nzlxg",
+    freq: "[]",
+    path: "/_/AiSandboxAngularFrontend/data/batchexecute",
+    format: formatFlowCredits,
+  },
 };
+
+// nzlxg 回應：[剩餘點數, …, …, …, null, 點數, [重設秒數, 奈秒]]
+// 轉成和帳戶選單一樣的文字（「1,050 點 Google Flow 點數」「重設時間：12月27日 12:47」）
+function formatFlowCredits(data) {
+  if (!Array.isArray(data) || typeof data[0] !== "number") return "";
+  const out = [data[0].toLocaleString("en-US") + " 點 Google Flow 點數"];
+  const r = data.find((x) => Array.isArray(x) && typeof x[0] === "number" && x[0] > 1e9);
+  if (r) {
+    const d = new Date(r[0] * 1000);
+    out.push("重設時間：" + (d.getMonth() + 1) + "月" + d.getDate() + "日 " +
+      String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"));
+  }
+  return out.join("\n");
+}
 
 function fmtResetTime(sec) {
   const d = new Date(sec * 1000);
@@ -642,7 +662,7 @@ async function readSite(site) {
         page = { ...page, text: r.text + "\n" + page.text };
         clickLog.push("用 RPC 直接讀到用量");
       } else {
-        clickLog.push("RPC 讀取失敗（" + String(r.error).slice(0, 80) + "），改用點選");
+        clickLog.push("RPC 讀取失敗（" + String(r.error).slice(0, 80) + "），改用" + (MENU_SITES.includes(site.key) ? "點開選單" : "點選"));
       }
     }
     const doneRe = new RegExp(CLICK_DONE[site.key] || "\\d\\s*%", "i");

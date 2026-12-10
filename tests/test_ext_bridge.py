@@ -170,6 +170,7 @@ class RealExtensionTests(unittest.TestCase):
         flow = [(m.label, m.value) for m in c.results["flow"].metrics]  # 自動點開頭像選單才讀得到
         self.assertIn(("剩餘點數", "1,050 點"), flow)
         self.assertIn(("點數重設", "12/27 12:47"), flow)
+        self.assertIn("RPC 讀取失敗", c.results["flow"].raw.get("click_log", ""))  # 沒有 RPC 時改點頭像選單
 
     def test_notebook_rpc(self):
         """Notebook 首頁直接呼叫 EylDcb RPC 讀用量，不用點齒輪。"""
@@ -178,7 +179,8 @@ class RealExtensionTests(unittest.TestCase):
 
         srv = ThreadingHTTPServer(("127.0.0.1", 0), SiteHandler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-        sites = [("notebook", "Gemini Notebook", f"http://127.0.0.1:{srv.server_port}/nbrpc")]
+        sites = [("notebook", "Gemini Notebook", f"http://127.0.0.1:{srv.server_port}/nbrpc"),
+                 ("flow", "Google Flow 點數", f"http://127.0.0.1:{srv.server_port}/flowrpc")]
         ext = str(ext_bridge.bundled_extension_dir())
         c = Collector()
         with sync_playwright() as p:
@@ -207,9 +209,15 @@ class RealExtensionTests(unittest.TestCase):
         self.assertNotIn("齒輪", log)
         self.assertIn("9%", [v for _, v in vals], vals)
         self.assertIn("1%", [v for _, v in vals], vals)
-        path, q, form = NB_RPC_CALLS[-1]
-        self.assertEqual(q.get("bl"), ["boq_test"])
-        self.assertEqual(q.get("f.sid"), ["123"])
+        nb_call = [x for x in NB_RPC_CALLS if "EylDcb" in x[1].get("rpcids", [])][-1]
+        self.assertEqual(nb_call[1].get("bl"), ["boq_test"])
+        nb_call = [x for x in NB_RPC_CALLS if "EylDcb" in x[1].get("rpcids", [])][-1]
+        self.assertEqual(nb_call[1].get("f.sid"), ["123"])
+        flow = c.results["flow"]  # Flow：直接呼叫 nzlxg 讀點數，不用點頭像
+        fv = [(m.label, m.value) for m in flow.metrics]
+        self.assertIn(("剩餘點數", "1,050 點"), fv, (flow.raw.get("click_log"), flow.raw.get("page_text")))
+        self.assertTrue(any(lbl == "點數重設" for lbl, _ in fv), fv)
+        self.assertIn("用 RPC 直接讀到用量", flow.raw.get("click_log", ""))
 
 
 if __name__ == "__main__":

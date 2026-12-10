@@ -75,12 +75,13 @@ Chrome 136 起，為了安全，不允許外部程式直接控制你平常使用
     若點數在「Subscription」分頁才看得到，請在「設定 → 網頁讀取」把網址改成該分頁的網址。
 
 Google Flow：
-  點數（例如「1,050 點 Google Flow 點數」）只顯示在右上角頭像的帳戶選單裡，
-  擴充功能會自動點開選單再讀取，並顯示點數重設時間。
+  擴充功能 1.11.0 起，打開 flow.google.com 後直接呼叫網頁自己用的點數 API（nzlxg）讀取剩餘點數與重設時間，
+  不用點頭像選單。登入用的 token 每次從網頁即時讀取，不會存下來。
+  如果 Google 改了 API 讀不到，會自動改回舊方法：點開右上角頭像的帳戶選單再讀「1,050 點 Google Flow 點數」。
   Google AI Pro 的點數＝每天 50 點＋每月 1,000 點（滿額 1,050 點）。
   「設定 → 網頁讀取 → Google Flow 點數」預設填好每天 50、每月 1000，卡片會換算成已使用點數與進度條；
   換方案時改這兩格即可（留空則只顯示剩餘點數）。
-  ⚠ 從舊版升級時，請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入（需要 1.2.0 版才能讀 Flow）。
+  ⚠ 從舊版升級時，請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入（需要 1.11.0 版才能用 API 讀 Flow）。
 
 Antigravity：
   讀取網頁版 antigravity.google.com 的「設定 → Models & Usage」。網頁寫的是「剩餘」，卡片換算成已使用：
