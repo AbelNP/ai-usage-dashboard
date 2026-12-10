@@ -27,7 +27,8 @@ Chrome 136 起，[不允許外部程式控制平常使用的 Chrome 設定檔](h
    擴充功能在背景分頁依序打開各家用量頁面，把頁面文字回傳給程式，讀完自動關閉分頁。
 
 擴充功能只讀取 manifest.json 列出的各家網站，只和本機的程式通訊，每次讀取使用新的隨機通行碼。
-Google Flow、Higgsfield、Gemini Notebook 的選單會自動點開（只打開選單，不會改設定或領取優惠）；
+Gemini Notebook 會在已登入的分頁裡直接呼叫網頁自己的用量 API 讀取，不用點選單（token 每次即時讀取、不會儲存；讀不到才改回點選單）。
+Google Flow、Higgsfield（以及備用時的 Gemini Notebook）的選單會自動點開（只打開選單，不會改設定或領取優惠）；
 Google 的按鈕不理會程式模擬的點擊時，會改用 Chrome 偵錯介面送出真正的滑鼠點擊，讀取那幾秒 Chrome 上方會出現「已開始偵錯」提示列。Microsoft Edge 也可以用（設定中改選 Edge，在 `edge://extensions` 安裝）。
 程式更新後，請在擴充功能頁按一次「重新載入」；擴充功能是舊版時，卡片上會提醒。
 

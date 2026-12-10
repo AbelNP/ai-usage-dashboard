@@ -100,13 +100,15 @@ Kimi：
   ⚠ 需要擴充功能 1.5.0 版：請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
 
 Gemini Notebook：
-  用量在 notebook.google.com 右上角「⚙ 設定 → 用量」的視窗裡，擴充功能會自動點開再讀：
-  目前 AI 用量、每週上限與重設時間。方案從「升級至 …」推算（升級至 AI Plus＝免費方案、升級至 AI Ultra＝Google AI Pro）。
+  擴充功能 1.9.0 起，打開 notebook.google.com 首頁後直接呼叫網頁自己用的用量 API（EylDcb）讀取：
+  目前 AI 用量、每週上限與重設時間，不用點選單，也不會出現偵錯提示列。登入用的 token 每次從網頁即時讀取，
+  不會存下來，資料只傳回你電腦上的程式。方案從「升級至 …」推算（升級至 AI Plus＝免費方案、升級至 AI Ultra＝Google AI Pro）。
   有多個 Google 帳號時，可在「設定 → 網頁讀取」把網址改成 https://notebook.google.com/?authuser=1。
-  Google 的設定按鈕不理會程式模擬的點擊，這時擴充功能會改用 Chrome 偵錯介面送出「真正的滑鼠點擊」：
-  讀取的那幾秒，Chrome 上方會出現「已開始對這個瀏覽器進行偵錯」提示列，點完會自動消失（不要按「取消」）。
-  只點齒輪和「用量」，不會改任何設定。
-  ⚠ 需要擴充功能 1.8.0 版：請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
+  如果 Google 改了 API 讀不到，會自動改回舊方法：點右上角「⚙ 設定 → 用量」再讀。
+  Google 的設定按鈕不理會程式模擬的點擊，這時會改用 Chrome 偵錯介面送出「真正的滑鼠點擊」：
+  那幾秒 Chrome 上方會出現「已開始對這個瀏覽器進行偵錯」提示列，點完會自動消失（不要按「取消」）。
+  卡片的「自動處理紀錄」會寫「用 RPC 直接讀到用量」或「RPC 讀取失敗…改用點選」，可看出用了哪個方法。
+  ⚠ 需要擴充功能 1.9.0 版：請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
 
 方案名稱：
   • 卡片最上面的「方案」會從頁面文字自動偵測，例如 Claude Pro、ChatGPT Plus、Gemini Pro、

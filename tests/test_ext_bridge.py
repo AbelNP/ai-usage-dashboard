@@ -151,6 +151,7 @@ class RealExtensionTests(unittest.TestCase):
         self.assertIn("3%", nb, c.results["notebook"].raw.get("click_log"))
         self.assertIn("12%", nb)
         self.assertIn("齒輪：已點", c.results["notebook"].raw.get("click_log", ""))
+        self.assertIn("RPC 讀取失敗", c.results["notebook"].raw.get("click_log", ""))  # 沒有 RPC 時改用點選
         higgs = c.results["higgsfield"]  # 滑鼠停在小禮物上才出現的優惠（只停留，不點擊）
         self.assertIn("Special offers", higgs.raw.get("extra_text", ""))
         self.assertNotIn("CLICKED", higgs.raw.get("extra_text", ""))
@@ -164,6 +165,46 @@ class RealExtensionTests(unittest.TestCase):
         flow = [(m.label, m.value) for m in c.results["flow"].metrics]  # 自動點開頭像選單才讀得到
         self.assertIn(("剩餘點數", "1,050 點"), flow)
         self.assertIn(("點數重設", "12/27 12:47"), flow)
+
+    def test_notebook_rpc(self):
+        """Notebook 首頁直接呼叫 EylDcb RPC 讀用量，不用點齒輪。"""
+        from playwright.sync_api import sync_playwright
+        from test_web_reader import NB_RPC_CALLS
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), SiteHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        sites = [("notebook", "Gemini Notebook", f"http://127.0.0.1:{srv.server_port}/nbrpc")]
+        ext = str(ext_bridge.bundled_extension_dir())
+        c = Collector()
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                tempfile.mkdtemp(), executable_path=os.environ["TEST_CHROMIUM_PATH"], headless=False,
+                args=[f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
+            try:
+                keep = ctx.pages[0] if ctx.pages else ctx.new_page()
+                if not ctx.service_workers:
+                    ctx.wait_for_event("serviceworker", timeout=15_000)
+                bridge = ext_bridge.Bridge(opener=lambda u: ctx.new_page().goto(u))
+                bridge.start(sites, "chrome", c.on_result, c.on_done)
+                for _ in range(120):
+                    if c.done.is_set():
+                        break
+                    keep.wait_for_timeout(500)
+                bridge.shutdown()
+            finally:
+                ctx.close()
+                srv.shutdown()
+        self.assertTrue(c.done.is_set(), "擴充功能沒有完成")
+        nb = c.results["notebook"]
+        log = nb.raw.get("click_log", "")
+        vals = [(m.label, m.value) for m in nb.metrics]
+        self.assertIn("用 RPC 直接讀到用量", log, (log, nb.raw.get("page_text")))
+        self.assertNotIn("齒輪", log)
+        self.assertIn("9%", [v for _, v in vals], vals)
+        self.assertIn("1%", [v for _, v in vals], vals)
+        path, q, form = NB_RPC_CALLS[-1]
+        self.assertEqual(q.get("bl"), ["boq_test"])
+        self.assertEqual(q.get("f.sid"), ["123"])
 
 
 if __name__ == "__main__":

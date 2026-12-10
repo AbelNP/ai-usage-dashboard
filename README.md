@@ -38,7 +38,8 @@ Since Chrome 136, [external programs can no longer control your normal Chrome pr
 Notes:
 
 - The extension only talks to the local app, and every read uses a new random token.
-- Some menus (Google Flow, Higgsfield, Gemini Notebook) are opened automatically. The extension only opens menus; it never changes settings or claims offers.
+- Gemini Notebook usage is read by calling the page's own usage RPC from inside the signed-in tab, so no menu needs to be opened. The page token is read fresh each time and never stored.
+- Some menus (Google Flow, Higgsfield, and Gemini Notebook as a fallback) are opened automatically. The extension only opens menus; it never changes settings or claims offers.
 - When a Google button ignores script-generated clicks, the extension sends a real mouse click through the Chrome debugger API. Chrome shows a "started debugging this browser" bar for a few seconds while this happens.
 - After updating the app, click **⟳ Reload** on the extension in `chrome://extensions`. The app tells you when the extension is out of date.
 - Microsoft Edge works too: choose Edge in Settings and load the extension from `edge://extensions`.

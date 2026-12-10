@@ -87,6 +87,23 @@ function draw() {
 setTimeout(draw, 2000);
 </script></body></html>"""
 
+# Gemini Notebook 首頁：有 WIZ_global_data（at token），用量要呼叫 batchexecute 的 EylDcb RPC 才拿得到
+HTML_NB_RPC = """<html><head><script>window.WIZ_global_data = {SNlM0e: "test-at-token", FdrFJe: "123", cfb2h: "boq_test"};
+</script></head><body><h1>Gemini Notebook</h1><div>閱讀進度 80%</div></body></html>"""
+NB_RPC_CALLS = []
+
+
+def nb_rpc_response() -> str:
+    import json as _json
+    import time as _time
+    now = int(_time.time())
+    data = [1, [[None, None, None, None, 2, [now + 4 * 86400, 0], 0.8272633940476191, 99.17273660595238],
+                [None, None, None, None, 1, [now + 3 * 3600, 0], 8.597016891666666, 91.40298310833333]],
+            None, [[1, True, 6, 3, 1, 9.725]]]
+    line = _json.dumps([["wrb.fr", "EylDcb", _json.dumps(data), None, None, None, "generic"], ["di", 592]])
+    return ")]}'\n\n" + str(len(line)) + "\n" + line + "\n26\n[[\"e\",4,null,null,1260]]\n"
+
+
 HTML_AG_SHELL = "<html><body><a href='#m'>Skip to main content</a><div>feedback</div></body></html>"
 AG_HITS = [0]
 
@@ -109,6 +126,22 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def do_POST(self):
+        from urllib.parse import parse_qs, urlparse
+        n = int(self.headers.get("Content-Length") or 0)
+        form = parse_qs(self.rfile.read(n).decode())
+        u = urlparse(self.path)
+        q = parse_qs(u.query)
+        NB_RPC_CALLS.append((u.path, q, form))
+        ok = (u.path == "/_/LabsTailwindUi/data/batchexecute" and q.get("rpcids") == ["EylDcb"]
+              and form.get("at") == ["test-at-token"] and "EylDcb" in form.get("f.req", [""])[0])
+        data = (nb_rpc_response() if ok else "bad request").encode()
+        self.send_response(200 if ok else 400)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
         if self.path == "/usage":
             body, status, extra = HTML_USAGE, 200, {}
@@ -118,6 +151,8 @@ class Handler(BaseHTTPRequestHandler):
             body, status, extra = HTML_NOTEBOOK, 200, {}
         elif self.path == "/notebook-app":
             body, status, extra = HTML_NOTEBOOK_APP, 200, {}
+        elif self.path == "/nbrpc":
+            body, status, extra = HTML_NB_RPC, 200, {}
         elif self.path == "/ag":
             AG_HITS[0] += 1
             body, status, extra = (HTML_AG_SHELL if AG_HITS[0] == 1 else HTML_AG), 200, {}

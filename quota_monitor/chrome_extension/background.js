@@ -27,6 +27,103 @@ const CLICK_STEPS = {
     { text: "^(用量|usage)$" },
   ],
 };
+// 直接呼叫網頁自己用的 RPC 讀用量（不用點選單；失敗才改用 CLICK_STEPS 點選）。
+// 在網頁裡（同一個網域、沿用登入）執行，token 每次從網頁即時讀取，不會存下來或送到別處。
+const RPC_READERS = {
+  notebook: {
+    rpcid: "EylDcb",
+    freq: "[[2,null,[1],[1,null,null,null,null,null,null,null,null,null,[1,3]]]]",
+    path: "/_/LabsTailwindUi/data/batchexecute",
+    format: formatNotebookUsage,
+  },
+};
+
+function fmtResetTime(sec) {
+  const d = new Date(sec * 1000);
+  const now = new Date();
+  const h = d.getHours();
+  const hm = (h < 12 ? "上午" : "下午") + (h % 12 || 12) + ":" + String(d.getMinutes()).padStart(2, "0");
+  return d.toDateString() === now.toDateString() ? hm : (d.getMonth() + 1) + "月" + d.getDate() + "日 " + hm;
+}
+
+// EylDcb 回應：[1, [[…, 種類(1=目前／2=每週), [重設秒數, 奈秒], 已使用%, 剩餘%], …], …]
+// 轉成和用量視窗一樣的文字，交給原本的解析程式
+function formatNotebookUsage(data) {
+  const rows = Array.isArray(data) && Array.isArray(data[1]) ? data[1] : [];
+  const out = [];
+  for (const kind of [1, 2]) {
+    const r = rows.find((x) => Array.isArray(x) && x[4] === kind && typeof x[6] === "number");
+    if (!r) continue;
+    out.push(kind === 1 ? "Gemini Notebook 目前 AI 用量" : "每週上限");
+    out.push("已使用 " + Math.round(r[6]) + "%");
+    if (Array.isArray(r[5]) && typeof r[5][0] === "number") out.push("重設時間為 " + fmtResetTime(r[5][0]));
+  }
+  return out.length ? "Gemini Notebook AI 用量與限制\n" + out.join("\n") : "";
+}
+
+async function rpcRead(tabId, rpc) {
+  let rs;
+  try {
+    rs = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      world: "MAIN",
+      args: [rpc.rpcid, rpc.freq, rpc.path],
+      func: async (rpcid, freq, fallbackPath) => {
+        const w = window.WIZ_global_data;
+        if (!w || !w.SNlM0e) return { error: "這一層沒有 WIZ_global_data" };
+        // 沿用網頁自己呼叫 batchexecute 的路徑和參數（bl、hl…），找不到才用預設路徑
+        let path = fallbackPath;
+        const q = new URLSearchParams();
+        for (const e of performance.getEntriesByType("resource")) {
+          const m = /^https?:\/\/[^/]+(\/[^?]*\/data\/batchexecute)\?(.*)$/.exec(e.name);
+          if (!m) continue;
+          path = m[1];
+          for (const [k, v] of new URLSearchParams(m[2])) {
+            if (["bl", "hl", "source-path"].includes(k)) q.set(k, v);
+          }
+          break;
+        }
+        q.set("rpcids", rpcid);
+        if (!q.has("source-path")) q.set("source-path", location.pathname || "/");
+        if (!q.has("bl") && w.cfb2h) q.set("bl", w.cfb2h);
+        if (!q.has("hl")) q.set("hl", document.documentElement.lang || "zh-TW");
+        if (w.FdrFJe) q.set("f.sid", w.FdrFJe);
+        q.set("_reqid", String(100000 + Math.floor(Math.random() * 900000)));
+        q.set("rt", "c");
+        const body = new URLSearchParams();
+        body.set("f.req", JSON.stringify([[[rpcid, freq, null, "generic"]]]));
+        body.set("at", w.SNlM0e);
+        const resp = await fetch(path + "?" + q.toString(), {
+          method: "POST", credentials: "include",
+          headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8", "X-Same-Domain": "1" },
+          body: body.toString(),
+        });
+        if (!resp.ok) return { error: "HTTP " + resp.status };
+        const text = await resp.text();
+        for (const line of text.split("\n")) {
+          if (!line.startsWith("[")) continue;
+          let arr;
+          try { arr = JSON.parse(line); } catch (e) { continue; }
+          for (const it of arr) {
+            if (Array.isArray(it) && it[0] === "wrb.fr" && it[1] === rpcid) {
+              if (typeof it[2] !== "string") return { error: "回應沒有資料" };
+              return { data: JSON.parse(it[2]) };
+            }
+          }
+        }
+        return { error: "回應格式看不懂" };
+      },
+    });
+  } catch (e) {
+    return { error: String((e && e.message) || e) };
+  }
+  const results = rs.map((r) => r.result || {});
+  const hit = results.find((r) => r.data !== undefined);
+  if (!hit) return { error: (results.find((r) => r.error && !/WIZ_global_data/.test(r.error)) || results[0] || {}).error || "沒有結果" };
+  const text = rpc.format(hit.data);
+  return text ? { text } : { error: "回應裡沒有用量" };
+}
+
 // 滑鼠停在圖示上才會出現的資訊（例如 Higgsfield 右上角小禮物的 Special offers）：
 // 只模擬「滑鼠移到上面」，不會點擊，所以不會領取或開啟任何優惠。
 // label：比對按鈕的 aria-label／title；找不到時用頂端列最右邊、沒有文字的小圖示按鈕。wait：出現這段文字才算打開
@@ -471,6 +568,16 @@ async function readSite(site) {
       try { await chrome.tabs.update(backTo, { active: true }); } catch (e) { /* 原本的分頁已關閉 */ }
     }
     const clickLog = loadLog;
+    const rpc = RPC_READERS[site.key];
+    if (page && rpc) {
+      const r = await rpcRead(tab.id, rpc);
+      if (r.text) {
+        page = { ...page, text: r.text + "\n" + page.text };
+        clickLog.push("用 RPC 直接讀到用量");
+      } else {
+        clickLog.push("RPC 讀取失敗（" + String(r.error).slice(0, 80) + "），改用點選");
+      }
+    }
     const doneRe = new RegExp(CLICK_DONE[site.key] || "\\d\\s*%", "i");
     if (page && CLICK_STEPS[site.key] && !doneRe.test(page.text)) {
       let ok = true;
