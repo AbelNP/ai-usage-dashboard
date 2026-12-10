@@ -221,13 +221,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     sendResponse({ ok: false, error: "工作內容不正確" });
     return;
   }
-  if (running) {
+  if (!startJob(job, sender.tab && sender.tab.id)) {
     sendResponse({ ok: false, busy: true });
     return;
   }
-  running = true;
-  runJob(job, sender.tab && sender.tab.id).finally(() => { running = false; });
   sendResponse({ ok: true });
+  connectApp();  // 順便連上程式，下次按「讀取」就不用再開這個分頁
 });
 
 async function post(job, path, body) {
@@ -239,24 +238,101 @@ async function post(job, path, body) {
   return r.ok;
 }
 
+// 同時讀幾個網站（每個網站各自一個背景分頁）
+const POOL = 3;
+
 async function runJob(job, triggerTabId) {
   try {
     await post(job, "/aiqm/hello", { version: chrome.runtime.getManifest().version });
   } catch (e) {
     return;
   }
-  for (const site of job.sites) {
-    let res;
-    try {
-      res = await readSite(site);
-    } catch (e) {
-      res = { key: site.key, url: site.url, error: String((e && e.message) || e) };
+  // 心跳：讀取期間每 10 秒告訴程式「還在讀」，程式就不會誤判逾時
+  const beat = setInterval(() => { post(job, "/aiqm/ping", {}).catch(() => {}); }, 10000);
+  const queue = [...job.sites];
+  const worker = async () => {
+    while (queue.length) {
+      const site = queue.shift();
+      let res;
+      try {
+        res = await readSite(site);
+      } catch (e) {
+        res = { key: site.key, url: site.url, error: String((e && e.message) || e) };
+      }
+      try { await post(job, "/aiqm/result", res); } catch (e) { /* 程式可能已關閉 */ }
     }
-    try { await post(job, "/aiqm/result", res); } catch (e) { /* 程式可能已關閉 */ }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(POOL, queue.length) }, worker));
+  } finally {
+    clearInterval(beat);
   }
   try { await post(job, "/aiqm/done", {}); } catch (e) { /* ignore */ }
   if (triggerTabId !== undefined) chrome.tabs.remove(triggerTabId).catch(() => {});
 }
+
+// ---- 和程式的常駐連線（WebSocket）：按「讀取」時不用再開觸發分頁、不會把 Chrome 拉到前景 ----
+// 程式在 127.0.0.1 的固定埠（下面其中一個）等擴充功能連進來；連不上（程式沒開）就安靜地等下次再試。
+const APP_PORTS = [47821, 47822, 47823];
+let appWs = null;
+let connecting = false;
+
+function startJob(job, triggerTabId) {
+  if (running) return false;
+  running = true;
+  runJob(job, triggerTabId).finally(() => { running = false; });
+  return true;
+}
+
+function tryAppPort(port) {
+  return new Promise((resolve) => {
+    let ws;
+    try { ws = new WebSocket("ws://127.0.0.1:" + port + "/aiqm/ws"); } catch (e) { resolve(false); return; }
+    let beat = null;
+    const timer = setTimeout(() => { try { ws.close(); } catch (e) { /* ignore */ } resolve(false); }, 2000);
+    ws.onopen = () => {
+      clearTimeout(timer);
+      appWs = ws;
+      ws.send(JSON.stringify({ type: "hello", version: chrome.runtime.getManifest().version }));
+      // 每 20 秒送一次訊息：有往來的 WebSocket 會讓擴充功能保持清醒
+      beat = setInterval(() => { try { ws.send('{"type":"ping"}'); } catch (e) { /* ignore */ } }, 20000);
+      resolve(true);
+    };
+    ws.onerror = () => { clearTimeout(timer); resolve(false); };
+    ws.onclose = () => {
+      if (beat) clearInterval(beat);
+      if (appWs === ws) appWs = null;
+    };
+    ws.onmessage = (ev) => {
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      if (!msg || msg.type !== "job") return;
+      const job = msg.job || {};
+      // 回傳位址必須是同一個本機埠
+      if (job.base !== "http://127.0.0.1:" + port || !Array.isArray(job.sites) || typeof job.token !== "string") return;
+      const ok = startJob(job, undefined);
+      try { ws.send(JSON.stringify({ type: ok ? "accepted" : "busy", token: job.token })); } catch (e) { /* ignore */ }
+    };
+  });
+}
+
+async function connectApp() {
+  if (connecting || (appWs && appWs.readyState <= 1)) return;
+  connecting = true;
+  try {
+    for (const port of APP_PORTS) {
+      if (await tryAppPort(port)) return;
+    }
+  } finally {
+    connecting = false;
+  }
+}
+
+chrome.alarms.create("aiqm-connect", { periodInMinutes: 0.5 });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === "aiqm-connect") connectApp(); });
+chrome.runtime.onStartup.addListener(connectApp);
+chrome.runtime.onInstalled.addListener(connectApp);
+connectApp();
 
 async function waitLoaded(tabId, timeoutMs) {
   const end = Date.now() + timeoutMs;
@@ -350,7 +426,26 @@ async function clickStep(tabId, step, dry = false) {
 
 // 真正的滑鼠點擊：有些網站（例如 Google 的元件）不理會程式產生的點擊，
 // 改用 Chrome 偵錯介面送出和真人一樣的點擊。偵錯期間 Chrome 上方會短暫出現提示列，點完立刻結束。
+// 同時讀好幾個網站時，「真實點擊（偵錯介面）」和「把分頁切到前景」一次只讓一個分頁做
+let exclusiveTail = Promise.resolve();
+function acquireExclusive() {
+  let release;
+  const mine = new Promise((r) => { release = r; });
+  const prev = exclusiveTail;
+  exclusiveTail = prev.then(() => mine);
+  return prev.then(() => release);
+}
+
 async function trustedClick(tabId, x, y) {
+  const release = await acquireExclusive();
+  try {
+    return await trustedClickNow(tabId, x, y);
+  } finally {
+    release();
+  }
+}
+
+async function trustedClickNow(tabId, x, y) {
   const target = { tabId };
   try {
     await chrome.debugger.attach(target, "1.3");
@@ -576,6 +671,7 @@ async function readSite(site) {
     return { key: site.key, url: site.url, error: "網址必須以 https:// 開頭" };
   }
   const tab = await chrome.tabs.create({ url: site.url, active: false });
+  let fgRelease = null;
   try {
     await waitLoaded(tab.id, 45000);
     await sleep(3000); // 讓網頁前端把數字畫出來
@@ -591,6 +687,7 @@ async function readSite(site) {
     // 第 1 次在背景等 10 秒；還是只有外框就把分頁切到前景再等；最後才在前景重新載入一次。讀完切回原本的分頁
     for (let attempt = 0; attempt < (mustRe ? 3 : 1); attempt++) {
     if (attempt === 1) {
+      fgRelease = await acquireExclusive();
       loadLog.push("背景分頁只讀到外框（" + (page ? page.text.replace(/\s+/g, " ").slice(0, 60) : "沒有文字") + "）");
       try {
         const [prev] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
@@ -654,6 +751,7 @@ async function readSite(site) {
     if (backTo !== null) {
       try { await chrome.tabs.update(backTo, { active: true }); } catch (e) { /* 原本的分頁已關閉 */ }
     }
+    if (fgRelease) { fgRelease(); fgRelease = null; }
     const clickLog = loadLog;
     const rpc = RPC_READERS[site.key];
     if (page && rpc) {
@@ -758,6 +856,7 @@ async function readSite(site) {
       click_log: clickLog.length ? "v" + chrome.runtime.getManifest().version + " " + clickLog.join("；") : "",
     };
   } finally {
+    if (fgRelease) fgRelease();
     chrome.tabs.remove(tab.id).catch(() => {});
   }
 }

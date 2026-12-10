@@ -656,6 +656,10 @@ class App(tk.Tk):
         self.web_busy = False
         self.web_cards: dict[str, ProviderCard] = {}
         self.bridge = ext_bridge.Bridge()
+        try:  # 先開好本機伺服器，擴充功能會自己連上，按「讀取」時就不用開分頁、不會把瀏覽器拉到前景
+            self.bridge.listen()
+        except OSError:
+            pass
         if ext_bridge.installed_extension_dir().exists():
             try:  # 已安裝過：把新版擴充功能檔案更新過去，使用者只要在 chrome://extensions 按重新載入
                 ext_bridge.prepare_extension()

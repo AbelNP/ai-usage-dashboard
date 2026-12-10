@@ -33,7 +33,7 @@ Since Chrome 136, [external programs can no longer control your normal Chrome pr
 
 1. On the web quota tab, click **🧩 Install extension**. The app copies the extension to `%LOCALAPPDATA%\AIQuotaMonitor\chrome-extension`.
 2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and select that folder.
-3. Click **Read**. The app starts a tiny server on `127.0.0.1` and opens a trigger page. The extension then opens each usage page in a background tab, sends the visible text back to the app, and closes the tab.
+3. Click **Read**. The app runs a tiny server on `127.0.0.1` (ports 47821–47823). The extension keeps a WebSocket connection to it, so a read starts silently without opening a tab or bringing Chrome to the front; if the extension is not connected yet, the app opens a trigger page instead. The extension reads three usage pages at a time in background tabs, sends the visible text back to the app with a heartbeat every 10 seconds, and closes the tabs.
 
 Notes:
 

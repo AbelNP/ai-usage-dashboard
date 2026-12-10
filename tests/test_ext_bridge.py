@@ -8,6 +8,7 @@ import re
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -92,11 +93,72 @@ class SimulatedExtensionTests(unittest.TestCase):
         finally:
             ext_bridge.HELLO_TIMEOUT = old
 
+    def _ws_connect(self, origin: str):
+        import base64 as b64
+        import socket as sk
+        port = int(self.bridge.base.rsplit(":", 1)[1])
+        s = sk.create_connection(("127.0.0.1", port), timeout=5)
+        key = b64.b64encode(os.urandom(16)).decode()
+        s.sendall((f"GET /aiqm/ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n"
+                   f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+                   f"Origin: {origin}\r\n\r\n").encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = s.recv(1)
+            if not chunk:
+                break
+            head += chunk
+        return s, head.decode()
+
+    @staticmethod
+    def _ws_send(s, text: str) -> None:
+        import struct as st
+        data = text.encode()
+        mask = os.urandom(4)
+        s.sendall(st.pack("!BB", 0x81, 0x80 | len(data)) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    @staticmethod
+    def _ws_recv(s) -> str:
+        import struct as st
+        b1, b2 = s.recv(2)
+        n = b2 & 0x7F
+        if n == 126:
+            n = st.unpack("!H", s.recv(2))[0]
+        data = b""
+        while len(data) < n:
+            data += s.recv(n - len(data))
+        return data.decode()
+
+    def test_websocket_route(self):
+        """擴充功能有常駐連線時：工作直接從 WebSocket 送過去，不開觸發分頁。"""
+        s, head = self._ws_connect("http://evil.example")
+        self.assertIn("403", head.split("\r\n")[0])  # 網頁不能連
+        s.close()
+        s, head = self._ws_connect("chrome-extension://abcdefghijklmnop")
+        self.assertIn("101", head.split("\r\n")[0])
+        self._ws_send(s, json.dumps({"type": "hello", "version": "test"}))
+        self.assertTrue(self.bridge.wait_connected(3))
+        c = Collector()
+        self.bridge.start(SITES[:1], "chrome", c.on_result, c.on_done)
+        msg = json.loads(self._ws_recv(s))
+        self.assertEqual(msg["type"], "job")
+        job = msg["job"]
+        self.assertEqual(job["base"], self.bridge.base)
+        self.assertEqual(post(job["base"] + "/aiqm/hello", {"token": job["token"], "version": "x"}), 200)
+        self.assertEqual(post(job["base"] + "/aiqm/ping", {"token": job["token"]}), 200)
+        post(job["base"] + "/aiqm/result", {"token": job["token"], "key": "claude", "url": "x",
+                                            "final_url": "https://claude.ai/settings/usage", "text": "Weekly\n12% used"})
+        post(job["base"] + "/aiqm/done", {"token": job["token"]})
+        self.assertTrue(c.done.wait(5))
+        self.assertEqual(self.opened, [])  # 沒有開觸發分頁
+        self.assertEqual(self.bridge.last_route, "常駐連線")
+        s.close()
+
     def test_bundled_extension_files(self):
         d = ext_bridge.bundled_extension_dir()
         manifest = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["manifest_version"], 3)
-        for f in ("background.js", "trigger.js"):
+        for f in ("background.js", "trigger.js", "capture.js"):
             self.assertTrue((d / f).exists(), f)
 
 
@@ -118,6 +180,10 @@ class RealExtensionTests(unittest.TestCase):
                  ("antigravity", "Antigravity", site + "/ag")]
         ext = str(ext_bridge.bundled_extension_dir())
         c = Collector()
+        opened = []
+        # 先開好固定埠的伺服器：擴充功能一啟動就會連上，讀取時走常駐連線（不開觸發分頁）
+        bridge = ext_bridge.Bridge(opener=opened.append)
+        bridge.listen()
         with sync_playwright() as p:
             ctx = p.chromium.launch_persistent_context(
                 tempfile.mkdtemp(), executable_path=os.environ["TEST_CHROMIUM_PATH"], headless=False,
@@ -126,7 +192,8 @@ class RealExtensionTests(unittest.TestCase):
                 keep = ctx.pages[0] if ctx.pages else ctx.new_page()  # 觸發頁會被擴充功能關掉，另外留一頁等待
                 if not ctx.service_workers:
                     ctx.wait_for_event("serviceworker", timeout=15_000)
-                bridge = ext_bridge.Bridge(opener=lambda u: ctx.new_page().goto(u))
+                self.assertTrue(bridge.wait_connected(20), "擴充功能沒有連上常駐連線")
+                t0 = time.monotonic()
                 bridge.start(sites, "chrome", c.on_result, c.on_done)
                 for _ in range(400):
                     if c.done.is_set():
@@ -137,6 +204,9 @@ class RealExtensionTests(unittest.TestCase):
                 ctx.close()
                 srv.shutdown()
         self.assertTrue(c.done.is_set(), "擴充功能沒有完成")
+        print(f"\n  讀 {len(sites)} 個網站（同時 3 個）花了 {time.monotonic() - t0:.0f} 秒", file=sys.stderr)
+        self.assertEqual(opened, [])  # 沒有開觸發分頁
+        self.assertEqual(bridge.last_route, "常駐連線")
         claude = c.results["claude"]
         self.assertEqual(claude.status, "ok", claude.errors)
         self.assertIn("45%", [m.value for m in claude.metrics])
@@ -191,7 +261,8 @@ class RealExtensionTests(unittest.TestCase):
                 keep = ctx.pages[0] if ctx.pages else ctx.new_page()
                 if not ctx.service_workers:
                     ctx.wait_for_event("serviceworker", timeout=15_000)
-                bridge = ext_bridge.Bridge(opener=lambda u: ctx.new_page().goto(u))
+                # 不用固定埠：擴充功能找不到程式，改走舊的觸發分頁
+                bridge = ext_bridge.Bridge(opener=lambda u: ctx.new_page().goto(u), ports=())
                 bridge.start(sites, "chrome", c.on_result, c.on_done)
                 for _ in range(120):
                     if c.done.is_set():
@@ -202,6 +273,7 @@ class RealExtensionTests(unittest.TestCase):
                 ctx.close()
                 srv.shutdown()
         self.assertTrue(c.done.is_set(), "擴充功能沒有完成")
+        self.assertEqual(bridge.last_route, "觸發分頁")
         nb = c.results["notebook"]
         log = nb.raw.get("click_log", "")
         vals = [(m.label, m.value) for m in nb.metrics]

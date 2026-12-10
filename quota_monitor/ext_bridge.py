@@ -1,18 +1,25 @@
 """用「平常的瀏覽器＋擴充功能」讀取網頁額度（沿用你平常的登入狀態）。
 
 流程：
-  1. 本程式在 127.0.0.1 開一個只有本機能連的小伺服器（隨機埠）。
-  2. 用你平常的 Chrome（或 Edge）打開 http://127.0.0.1:<埠>/aiqm/read?token=…
-  3. 已安裝的「AI Usage Dashboard 連接器」擴充功能看到這個頁面，就在背景分頁打開各家用量頁面，
-     取得頁面文字，POST 回本機伺服器；本程式再整理成卡片。
+  1. 本程式在 127.0.0.1 開一個只有本機能連的小伺服器（固定埠 47821～47823，都被占用時用隨機埠）。
+  2. 擴充功能會主動連上這個埠並保持常駐連線（WebSocket）。按「讀取」時，工作直接從連線送過去，
+     不用開分頁、不會把瀏覽器拉到前景。
+  3. 還沒連上時（例如瀏覽器剛開），改用舊方法：用平常的 Chrome（或 Edge）打開
+     http://127.0.0.1:<埠>/aiqm/read?token=…，擴充功能看到這個頁面就開始讀。
+  4. 擴充功能同時開 3 個背景分頁讀各家用量頁面，把頁面文字 POST 回本機伺服器（讀取期間每 10 秒送一次心跳）；
+     本程式再整理成卡片。
 
 Chrome 136 起不允許程式控制平常使用的設定檔，所以改由擴充功能在瀏覽器「內部」讀取。
 每次讀取都用新的隨機 token，伺服器只接受帶正確 token 的回報。
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import html
 import json
+import socket
+import struct
 import os
 import secrets
 import shutil
@@ -31,7 +38,12 @@ from .providers.base import ProviderResult
 from .web_reader import LOGIN_HINT_EXTENSION, result_from_text
 
 HELLO_TIMEOUT = 30.0     # 打開瀏覽器後，等擴充功能回應的時間（秒）
-SITE_TIMEOUT = 90.0      # 每個網站最多等多久（秒）
+WS_HELLO_TIMEOUT = 5.0   # 透過常駐連線送出工作後，等擴充功能回應的時間（秒），逾時就改開觸發分頁
+SITE_TIMEOUT = 90.0      # 多久沒有任何進度（結果或心跳）就算逾時（秒）
+JOB_TIMEOUT = 600.0      # 一次讀取最長的時間（秒）
+# 固定埠：擴充功能會依序試這幾個埠，連上後保持常駐連線（WebSocket），按「讀取」時不用再開觸發分頁
+APP_PORTS = (47821, 47822, 47823)
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_BODY = 4 * 1024 * 1024
 
 NO_EXTENSION = ("沒有收到擴充功能的回應。請確認：① 已在平常的瀏覽器安裝並啟用「AI Usage Dashboard 連接器」"
@@ -123,12 +135,81 @@ class Job:
     last_activity: float = field(default_factory=time.monotonic)
 
 
+class _WsConn:
+    """擴充功能連進來的 WebSocket（只做這裡需要的：收發文字訊息）。"""
+
+    def __init__(self, sock: socket.socket, rfile):
+        self.sock = sock
+        self.rfile = rfile
+        self.lock = threading.Lock()
+        self.version = ""
+        self.closed = False
+
+    def send_text(self, text: str) -> bool:
+        data = text.encode("utf-8")
+        n = len(data)
+        if n < 126:
+            head = struct.pack("!BB", 0x81, n)
+        elif n < 65536:
+            head = struct.pack("!BBH", 0x81, 126, n)
+        else:
+            head = struct.pack("!BBQ", 0x81, 127, n)
+        return self._send_raw(head + data)
+
+    def _send_raw(self, data: bytes) -> bool:
+        try:
+            with self.lock:
+                self.sock.sendall(data)
+            return True
+        except OSError:
+            self.closed = True
+            return False
+
+    def read_message(self) -> Optional[str]:
+        """讀一則文字訊息；連線關閉時回傳 None。"""
+        while True:
+            head = self.rfile.read(2)
+            if len(head) < 2:
+                return None
+            op = head[0] & 0x0F
+            n = head[1] & 0x7F
+            if n == 126:
+                n = struct.unpack("!H", self.rfile.read(2))[0]
+            elif n == 127:
+                n = struct.unpack("!Q", self.rfile.read(8))[0]
+            if n > MAX_BODY:
+                return None
+            mask = self.rfile.read(4) if head[1] & 0x80 else b""
+            payload = bytearray(self.rfile.read(n))
+            if mask:
+                for i in range(len(payload)):
+                    payload[i] ^= mask[i % 4]
+            if op == 0x8:  # 關閉
+                return None
+            if op == 0x9:  # ping → pong
+                self._send_raw(struct.pack("!BB", 0x8A, len(payload)) + bytes(payload))
+                continue
+            if op == 0x1:
+                return payload.decode("utf-8", "replace")
+
+    def close(self) -> None:
+        self.closed = True
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
 class Bridge:
-    def __init__(self, opener: Callable[[str], None] | None = None):
+    def __init__(self, opener: Callable[[str], None] | None = None,
+                 ports: tuple[int, ...] = APP_PORTS):
         self._server: ThreadingHTTPServer | None = None
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
+        self._ws: Optional[_WsConn] = None
+        self.ports = ports
         self.opener = opener  # 測試用：取代「打開瀏覽器」
+        self.last_route = ""  # 最近一次讀取怎麼通知擴充功能：「常駐連線」或「觸發分頁」
 
     @property
     def base(self) -> str:
@@ -142,12 +223,34 @@ class Bridge:
                 pass
 
             Handler.bridge = bridge
-            self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            # 先試固定埠（擴充功能才找得到程式、能保持常駐連線）；都被占用就用隨機埠，只能靠觸發分頁
+            for port in (*self.ports, 0):
+                try:
+                    self._server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+                    break
+                except OSError:
+                    continue
             self._server.daemon_threads = True
             threading.Thread(target=self._server.serve_forever, daemon=True).start()
         return self._server
 
+    def connected(self) -> bool:
+        """擴充功能目前是否有常駐連線。"""
+        ws = self._ws
+        return bool(ws and not ws.closed)
+
+    def wait_connected(self, timeout: float) -> bool:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if self.connected():
+                return True
+            time.sleep(0.2)
+        return self.connected()
+
     def shutdown(self) -> None:
+        if self._ws is not None:
+            self._ws.close()
+            self._ws = None
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()
@@ -167,25 +270,58 @@ class Bridge:
             self._jobs = {t: j for t, j in self._jobs.items() if not j.finished}
             self._jobs[token] = job
         url = f"{self.base}/aiqm/read?token={token}"
+        use_ws = self.connected()
+        if not use_ws:
+            self.last_route = "觸發分頁"
+            if not self._open_trigger(job, url, channel):
+                return url
+        threading.Thread(target=self._watchdog, args=(job, url, channel, use_ws), daemon=True).start()
+        return url
+
+    def listen(self) -> None:
+        """程式一啟動就開好本機伺服器，讓擴充功能先連上（按「讀取」時就不用開觸發分頁）。"""
+        self._ensure_server()
+
+    def _send_job_ws(self, job: Job) -> bool:
+        ws = self._ws
+        if not ws or ws.closed:
+            return False
+        msg = {"type": "job", "job": {"token": job.token, "base": self.base,
+                                      "sites": [{"key": k, "url": u} for k, (_n, u) in job.sites.items()]}}
+        return ws.send_text(json.dumps(msg))
+
+    def _open_trigger(self, job: Job, url: str, channel: str) -> bool:
         try:
             if self.opener:
                 self.opener(url)
             else:
                 open_in_browser(url, channel)
+            return True
         except Exception as exc:  # noqa: BLE001
             self._finish(job, f"無法開啟瀏覽器：{exc}")
-            return url
-        threading.Thread(target=self._watchdog, args=(job,), daemon=True).start()
-        return url
+            return False
 
-    def _watchdog(self, job: Job) -> None:
-        if not job.hello.wait(HELLO_TIMEOUT):
-            self._finish(job, "", error=NO_EXTENSION)
-            return
+    def _watchdog(self, job: Job, url: str, channel: str, use_ws: bool) -> None:
+        # 優先用常駐連線靜默送出工作；擴充功能沒回應才開觸發分頁（會把瀏覽器帶到前景）
+        if use_ws and self._send_job_ws(job) and job.hello.wait(WS_HELLO_TIMEOUT):
+            self.last_route = "常駐連線"
+        elif not job.hello.is_set():
+            if use_ws:
+                self.last_route = "觸發分頁"
+                if not self._open_trigger(job, url, channel):
+                    return
+            if not job.hello.wait(HELLO_TIMEOUT):
+                self._finish(job, "", error=NO_EXTENSION)
+                return
+        start = time.monotonic()
         while not job.finished:
             time.sleep(1.0)
-            if time.monotonic() - job.last_activity > SITE_TIMEOUT:
+            now = time.monotonic()
+            if now - job.last_activity > SITE_TIMEOUT:
                 self._finish(job, "", error="擴充功能讀取逾時（網頁一直沒有載入完成）。")
+                return
+            if now - start > JOB_TIMEOUT:
+                self._finish(job, "", error="這次讀取超過 10 分鐘，已停止。")
                 return
 
     def _finish(self, job: Job, done_msg: str, error: str = "") -> None:
@@ -256,8 +392,48 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _websocket(self) -> None:
+        # 只接受瀏覽器擴充功能（網頁不能冒充這個來源）
+        origin = self.headers.get("Origin", "")
+        key = self.headers.get("Sec-WebSocket-Key", "")
+        if (self.headers.get("Upgrade", "").lower() != "websocket" or not key
+                or not origin.startswith(("chrome-extension://", "extension://"))):
+            return self._send(403, "forbidden")
+        accept = base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
+        self.send_response(101, "Switching Protocols")
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", accept)
+        self.end_headers()
+        self.wfile.flush()
+        conn = _WsConn(self.connection, self.rfile)
+        old = self.bridge._ws
+        self.bridge._ws = conn
+        if old is not None and old is not conn:
+            old.close()
+        try:
+            while True:
+                text = conn.read_message()
+                if text is None:
+                    break
+                try:
+                    msg = json.loads(text)
+                except ValueError:
+                    continue
+                if isinstance(msg, dict) and msg.get("type") == "hello":
+                    conn.version = str(msg.get("version") or "")
+        except (OSError, struct.error):
+            pass
+        finally:
+            conn.closed = True
+            if self.bridge._ws is conn:
+                self.bridge._ws = None
+            self.close_connection = True
+
     def do_GET(self):
         u = urlparse(self.path)
+        if u.path == "/aiqm/ws":
+            return self._websocket()
         if u.path != "/aiqm/read":
             return self._send(404, "not found")
         token = parse_qs(u.query).get("token", [""])[0]
@@ -303,6 +479,8 @@ setTimeout(function () {{
             job.last_activity = time.monotonic()
             job.ext_version = str(data.get("version") or "")
             job.hello.set()
+        elif u.path == "/aiqm/ping":
+            job.last_activity = time.monotonic()  # 心跳：擴充功能還在讀
         elif u.path == "/aiqm/result":
             self.bridge._handle_result(job, data)
         elif u.path == "/aiqm/done":
