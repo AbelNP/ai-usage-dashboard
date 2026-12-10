@@ -231,7 +231,7 @@ class Bridge:
             if log:
                 res.raw["click_log"] = log
                 if not any(m.ratio is not None for m in res.metrics):
-                    res.notes.append("自動點擊紀錄（讀不到用量時請截圖給開發者）：" + log)
+                    res.notes.append("自動處理紀錄（讀不到用量時請截圖給開發者）：" + log)
             if data.get("extra_text"):
                 res.raw["extra_text"] = str(data["extra_text"])[:50_000]
         if job.ext_version and job.ext_version != extension_version() and not data.get("offsite"):

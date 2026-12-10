@@ -75,12 +75,19 @@ document.getElementById('gear').addEventListener('click', (e) => { e.stopPropaga
 HTML_NOTEBOOK = """<html><body style="margin:0"><iframe src="/notebook-app"
  style="border:0;width:100vw;height:100vh"></iframe></body></html>"""
 
-# Antigravity：第一次載入只畫出外框（Skip to main content／feedback），重新載入後才出現用量
-HTML_AG_SHELL = "<html><body><a href='#m'>Skip to main content</a><div>feedback</div></body></html>"
-HTML_AG = """<html><body><a href='#m'>Skip to main content</a><div>feedback</div><div id="m"></div><script>
-setTimeout(() => { document.getElementById('m').innerText = "Models & Usage\\nGemini Models\\n"
-  + "Weekly Limit Remaining\\n98%\\nFive Hour Limit Remaining\\n100%"; }, 2000);
+# Antigravity：真的瀏覽器裡，背景分頁只畫出外框（Skip to main content／feedback），切到前景才畫出用量。
+# Playwright 會讓每個分頁都以為自己在前景，模擬不出來，所以改成「第一次載入只有外框，重新載入才有」，
+# 讓擴充功能走完「背景等 → 切到前景 → 重新載入」整條路；用量的字放在 shadow DOM 裡（innerText 讀不到）
+HTML_AG = """<html><body><a href='#m'>Skip to main content</a><div>feedback</div><ag-app id="m"></ag-app><script>
+function draw() {
+  const root = document.getElementById('m').attachShadow({mode: 'open'});
+  root.innerHTML = "<div>Models &amp; Usage<br>Gemini Models<br>Weekly Limit Remaining<br>98%<br>"
+    + "Five Hour Limit Remaining<br>100%</div>";
+}
+setTimeout(draw, 2000);
 </script></body></html>"""
+
+HTML_AG_SHELL = "<html><body><a href='#m'>Skip to main content</a><div>feedback</div></body></html>"
 AG_HITS = [0]
 
 HTML_HIGGS = """<html><body><header style="height:60px">Image Video Audio Arena More

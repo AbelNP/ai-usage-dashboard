@@ -99,11 +99,26 @@ async function waitLoaded(tabId, timeoutMs) {
 function grab(tabId, allFrames = false) {
   return chrome.scripting.executeScript({
     target: { tabId, allFrames },
-    func: () => ({
-      text: document.body ? document.body.innerText : "",
-      url: location.href,
-      title: document.title,
-    }),
+    func: () => {
+      let text = document.body ? document.body.innerText : "";
+      // 用 Web Component（shadow DOM）畫的介面：innerText 讀不到裡面的字，文字很少時另外把 shadow root 裡的字接上
+      if (text.length < 400 && document.body) {
+        const parts = [];
+        const walk = (root) => {
+          for (const el of root.querySelectorAll("*")) {
+            if (!el.shadowRoot) continue;
+            for (const ch of el.shadowRoot.children) {
+              const t = ch.innerText || "";
+              if (t.trim()) parts.push(t);
+            }
+            walk(el.shadowRoot);
+          }
+        };
+        try { walk(document); } catch (e) { /* ignore */ }
+        if (parts.length) text = text + "\n" + parts.join("\n");
+      }
+      return { text, url: location.href, title: document.title };
+    },
   }).then((rs) => {
     const top = rs.find((r) => r.frameId === 0) || rs[0];
     if (!allFrames || rs.length < 2) return top.result;
@@ -395,22 +410,35 @@ async function readSite(site) {
     let page = null;
     let lastErr = "";
     const mustRe = MUST_TEXT[site.key] ? new RegExp(MUST_TEXT[site.key], "im") : null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-    if (attempt > 0) {
-      // 只讀到外框：重新載入分頁再等一次
+    const loadLog = [];
+    let backTo = null;
+    // 背景分頁的畫面會被瀏覽器暫停繪製，有些網站（Antigravity）要切到前景看過才會畫出來：
+    // 第 1 次在背景等 10 秒；還是只有外框就把分頁切到前景再等；最後才在前景重新載入一次。讀完切回原本的分頁
+    for (let attempt = 0; attempt < (mustRe ? 3 : 1); attempt++) {
+    if (attempt === 1) {
+      loadLog.push("背景分頁只讀到外框（" + (page ? page.text.replace(/\s+/g, " ").slice(0, 60) : "沒有文字") + "）");
       try {
+        const [prev] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
+        if (prev && prev.id !== tab.id) backTo = prev.id;
+        await chrome.tabs.update(tab.id, { active: true });
+        await sleep(1500);
+      } catch (e) { loadLog.push("切到前景失敗：" + String((e && e.message) || e)); break; }
+    } else if (attempt === 2) {
+      loadLog.push("切到前景仍只有外框，重新載入");
+      try {
+        await chrome.tabs.update(tab.id, { active: true });
         await chrome.tabs.reload(tab.id);
         await waitLoaded(tab.id, 45000);
         await sleep(3000);
-      } catch (e) { break; }
+      } catch (e) { loadLog.push("重新載入失敗：" + String((e && e.message) || e)); break; }
     }
     let prevText = null;
     let stable = 0;
-    const end = Date.now() + 30000;
+    const end = Date.now() + (mustRe && attempt === 0 ? 10000 : mustRe && attempt === 1 ? 15000 : 30000);
     const expectUntil = Date.now() + 12000;
     while (Date.now() < end) {
       try {
-        page = await grab(tab.id);
+        page = await grab(tab.id, !!mustRe);
         lastErr = "";
       } catch (e) {
         page = null;
@@ -435,7 +463,14 @@ async function readSite(site) {
     }
     if (!(mustRe && !(page && (mustRe.test(page.text) || page.text.length > 400)))) break;
     }
-    const clickLog = [];
+    if (loadLog.length) {
+      const got = mustRe && page && mustRe.test(page.text);
+      loadLog.push(got ? "切到前景後讀到了" : "切到前景後仍只有外框");
+    }
+    if (backTo !== null) {
+      try { await chrome.tabs.update(backTo, { active: true }); } catch (e) { /* 原本的分頁已關閉 */ }
+    }
+    const clickLog = loadLog;
     const doneRe = new RegExp(CLICK_DONE[site.key] || "\\d\\s*%", "i");
     if (page && CLICK_STEPS[site.key] && !doneRe.test(page.text)) {
       let ok = true;

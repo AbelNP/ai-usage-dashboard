@@ -85,7 +85,9 @@ Google Flow：
 Antigravity：
   讀取網頁版 antigravity.google.com 的「設定 → Models & Usage」。網頁寫的是「剩餘」，卡片換算成已使用：
   Gemini、Claude／GPT 兩組，各有「每週」與「5 小時」上限，並顯示多久後完全恢復；方案顯示 Your plan（例如 Google AI Pro）。
-  ⚠ 需要擴充功能 1.3.0 版：請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
+  這個網頁在背景分頁不會畫出內容：讀不到時擴充功能會把 Antigravity 分頁短暫切到前景（約幾秒），
+  讀完自動切回你原本的分頁，這是正常的。⚠ 需要擴充功能 1.8.3 版以上：請到 chrome://extensions
+  在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
 
 Qwen：
   讀取 chat.qwen.ai「設定 → 用量 → Agent 用量」的每週額度（Qwen Code、Agent 模式、Coder、深入研究共用，
