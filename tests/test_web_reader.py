@@ -75,17 +75,27 @@ document.getElementById('gear').addEventListener('click', (e) => { e.stopPropaga
 HTML_NOTEBOOK = """<html><body style="margin:0"><iframe src="/notebook-app"
  style="border:0;width:100vw;height:100vh"></iframe></body></html>"""
 
-# Antigravity：真的瀏覽器裡，背景分頁只畫出外框（Skip to main content／feedback），切到前景才畫出用量。
-# Playwright 會讓每個分頁都以為自己在前景，模擬不出來，所以改成「第一次載入只有外框，重新載入才有」，
-# 讓擴充功能走完「背景等 → 切到前景 → 重新載入」整條路；用量的字放在 shadow DOM 裡（innerText 讀不到）
-HTML_AG = """<html><body><a href='#m'>Skip to main content</a><div>feedback</div><ag-app id="m"></ag-app><script>
-function draw() {
-  const root = document.getElementById('m').attachShadow({mode: 'open'});
-  root.innerHTML = "<div>Models &amp; Usage<br>Gemini Models<br>Weekly Limit Remaining<br>98%<br>"
-    + "Five Hour Limit Remaining<br>100%</div>";
-}
-setTimeout(draw, 2000);
-</script></body></html>"""
+# Antigravity：背景分頁只畫出外框（Skip to main content／feedback），畫面上永遠讀不到用量；
+# 但網頁一載入就會自己呼叫 GetUserQuotaSummary，擴充功能旁聽那筆回應就能讀到
+AG_RPC = "/$rpc/google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/"
+HTML_AG = """<html><body><a href='#m'>Skip to main content</a><div>feedback</div><script>
+const h = {"Content-Type": "application/json+protobuf"};
+fetch("%sGetUserAccountSettings", {method: "POST", headers: h, body: "[]"});
+setTimeout(() => {
+  const x = new XMLHttpRequest();
+  x.open("POST", "%sGetUserQuotaSummary");
+  x.setRequestHeader("Content-Type", "application/json+protobuf");
+  x.send("[]");
+}, 1500);
+</script></body></html>""" % (AG_RPC, AG_RPC)
+AG_QUOTA = """[[[null,[[[["gemini-weekly","Weekly Limit Remaining","weekly",0.9644207,null,["1797316094"],
+"You have used some of your weekly limit, it will fully refresh in 4 days, 19 hours."],
+["gemini-5h","Five Hour Limit Remaining","5h",0.94986665,null,["1796915634"],
+"You have used some of your 5-hour limit, it will fully refresh in 4 hours, 19 minutes."]],
+"Gemini Models","Models within this group: Gemini"],
+[[["3p-weekly","Weekly Limit Remaining","weekly",1],["3p-5h","Five Hour Limit Remaining","5h",1]],
+"Claude and GPT models","Models within this group: Claude"]],"Within each group, models share limits."]]]"""
+AG_SETTINGS = '[[null,"Google AI Pro",null,[1]]]'
 
 # Gemini Notebook 首頁：有 WIZ_global_data（at token），用量要呼叫 batchexecute 的 EylDcb RPC 才拿得到
 HTML_NB_RPC = """<html><head><script>window.WIZ_global_data = {SNlM0e: "test-at-token", FdrFJe: "123", cfb2h: "boq_test"};
@@ -103,9 +113,6 @@ def nb_rpc_response() -> str:
     line = _json.dumps([["wrb.fr", "EylDcb", _json.dumps(data), None, None, None, "generic"], ["di", 592]])
     return ")]}'\n\n" + str(len(line)) + "\n" + line + "\n26\n[[\"e\",4,null,null,1260]]\n"
 
-
-HTML_AG_SHELL = "<html><body><a href='#m'>Skip to main content</a><div>feedback</div></body></html>"
-AG_HITS = [0]
 
 HTML_HIGGS = """<html><body><header style="height:60px">Image Video Audio Arena More
 <button style="position:absolute;top:10px;right:60px;width:110px;height:32px">Upgrade</button>
@@ -132,6 +139,14 @@ class Handler(BaseHTTPRequestHandler):
         form = parse_qs(self.rfile.read(n).decode())
         u = urlparse(self.path)
         q = parse_qs(u.query)
+        if u.path.startswith(AG_RPC):
+            data = (AG_QUOTA if u.path.endswith("GetUserQuotaSummary") else AG_SETTINGS).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json+protobuf; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         NB_RPC_CALLS.append((u.path, q, form))
         ok = (u.path == "/_/LabsTailwindUi/data/batchexecute" and q.get("rpcids") == ["EylDcb"]
               and form.get("at") == ["test-at-token"] and "EylDcb" in form.get("f.req", [""])[0])
@@ -154,8 +169,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/nbrpc":
             body, status, extra = HTML_NB_RPC, 200, {}
         elif self.path == "/ag":
-            AG_HITS[0] += 1
-            body, status, extra = (HTML_AG_SHELL if AG_HITS[0] == 1 else HTML_AG), 200, {}
+            body, status, extra = HTML_AG, 200, {}
         elif self.path == "/higgs":
             body, status, extra = HTML_HIGGS, 200, {}
         elif self.path == "/slow":

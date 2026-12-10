@@ -157,11 +157,16 @@ class RealExtensionTests(unittest.TestCase):
         self.assertNotIn("CLICKED", higgs.raw.get("extra_text", ""))
         offers = web_reader.parse_offers(higgs.raw["extra_text"])
         self.assertEqual(offers[0].label, "🎁 Higgsfield Isekai")
-        ag = c.results["antigravity"]  # 只有外框：切到前景、再重新載入才讀到
+        ag = c.results["antigravity"]  # 畫面只有外框：旁聽網頁自己呼叫的 GetUserQuotaSummary 讀到
         web_reader.apply_site_parser(ag, "antigravity")
-        self.assertIn(("Gemini・每週（已使用）", "2%"), [(m.label, m.value) for m in ag.metrics],
-                      (ag.raw.get("page_text"), ag.raw.get("click_log")))
-        self.assertIn("切到前景仍只有外框，重新載入；切到前景後讀到了", ag.raw.get("click_log", ""))
+        web_reader.apply_plan(ag, "antigravity")
+        got = [(m.label, m.value) for m in ag.metrics]
+        self.assertIn(("Gemini・每週（已使用）", "4%"), got, (ag.raw.get("page_text"), ag.raw.get("click_log")))
+        self.assertIn(("Gemini・5 小時（已使用）", "5%"), got)
+        self.assertIn(("Claude／GPT・每週（已使用）", "0%"), got)
+        self.assertIn(("方案", "Google AI Pro"), got)
+        self.assertIn("旁聽到 GetUserQuotaSummary", ag.raw.get("click_log", ""))
+        self.assertNotIn("切到前景", ag.raw.get("click_log", ""))
         flow = [(m.label, m.value) for m in c.results["flow"].metrics]  # 自動點開頭像選單才讀得到
         self.assertIn(("剩餘點數", "1,050 點"), flow)
         self.assertIn(("點數重設", "12/27 12:47"), flow)

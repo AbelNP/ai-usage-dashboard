@@ -124,6 +124,63 @@ async function rpcRead(tabId, rpc) {
   return text ? { text } : { error: "回應裡沒有用量" };
 }
 
+// 旁聽到的用量 API 回應（capture.js 記在網頁裡）：key → { name: API 名稱, format: 轉成頁面文字 }
+const CAPTURES = {
+  antigravity: { name: "GetUserQuotaSummary", plan: "GetUserAccountSettings", format: formatAntigravityQuota },
+};
+
+// GetUserQuotaSummary 回應：群組 [[限制…], "Gemini Models", 說明]；
+// 限制 ["gemini-weekly", "Weekly Limit Remaining", "weekly", 剩餘比例(0~1), null, ["重設秒數"], "…fully refresh in …"]
+// 轉成和設定頁一樣的文字，交給原本的解析程式
+function formatAntigravityQuota(raw) {
+  let data;
+  try { data = JSON.parse(String(raw).replace(/^\)\]\}'\s*/, "")); } catch (e) { return ""; }
+  const isLimit = (x) => Array.isArray(x) && typeof x[1] === "string" && /limit/i.test(x[1]) && typeof x[3] === "number";
+  const groups = [];
+  const walk = (x) => {
+    if (!Array.isArray(x)) return;
+    if (Array.isArray(x[0]) && x[0].length && x[0].every(isLimit) && typeof x[1] === "string") {
+      groups.push(x);
+      return;
+    }
+    x.forEach(walk);
+  };
+  walk(data);
+  const out = [];
+  for (const g of groups) {
+    out.push(g[1]);
+    for (const l of g[0]) {
+      out.push(l[1]);
+      if (typeof l[6] === "string" && l[6]) out.push(l[6]);
+      out.push(Math.round(Math.max(0, Math.min(1, l[3])) * 100) + "%");
+    }
+  }
+  return out.length ? "Models & Usage\n" + out.join("\n") : "";
+}
+
+async function readCaptured(tabId, cap) {
+  try {
+    const rs = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      world: "MAIN",
+      args: [cap.name, cap.plan || ""],
+      func: (name, planName) => {
+        const caps = window.__aiudCaps || {};
+        return { text: caps[name] ? caps[name].text : "", plan: planName && caps[planName] ? caps[planName].text : "" };
+      },
+    });
+    for (const r of rs) {
+      const t = r.result && r.result.text ? cap.format(r.result.text) : "";
+      if (!t) continue;
+      // 方案名稱（例如 Google AI Pro）在帳戶設定的回應裡
+      const plan = rs.map((x) => (x.result && x.result.plan) || "").join(" ")
+        .match(/Google AI (?:Ultra|Pro|Plus)(?: for Business)?|AI (?:Ultra|Pro|Plus)/);
+      return (plan ? "Your plan: " + (plan[0].startsWith("Google") ? plan[0] : "Google " + plan[0]) + "\n" : "") + t;
+    }
+  } catch (e) { /* 分頁還沒準備好 */ }
+  return "";
+}
+
 // 滑鼠停在圖示上才會出現的資訊（例如 Higgsfield 右上角小禮物的 Special offers）：
 // 只模擬「滑鼠移到上面」，不會點擊，所以不會領取或開啟任何優惠。
 // label：比對按鈕的 aria-label／title；找不到時用頂端列最右邊、沒有文字的小圖示按鈕。wait：出現這段文字才算打開
@@ -509,6 +566,7 @@ async function readSite(site) {
     const mustRe = MUST_TEXT[site.key] ? new RegExp(MUST_TEXT[site.key], "im") : null;
     const loadLog = [];
     let backTo = null;
+    let captured = false;
     // 背景分頁的畫面會被瀏覽器暫停繪製，有些網站（Antigravity）要切到前景看過才會畫出來：
     // 第 1 次在背景等 10 秒；還是只有外框就把分頁切到前景再等；最後才在前景重新載入一次。讀完切回原本的分頁
     for (let attempt = 0; attempt < (mustRe ? 3 : 1); attempt++) {
@@ -537,6 +595,15 @@ async function readSite(site) {
       try {
         page = await grab(tab.id, !!mustRe);
         lastErr = "";
+        if (CAPTURES[site.key]) {
+          // 網頁自己呼叫的用量 API 已經回來了：直接用它，不用等畫面
+          const capText = await readCaptured(tab.id, CAPTURES[site.key]);
+          if (capText) {
+            if (!captured) loadLog.push("旁聽到 " + CAPTURES[site.key].name + " 的回應");
+            captured = true;
+            page = { ...page, text: capText + "\n" + page.text };
+          }
+        }
       } catch (e) {
         page = null;
         lastErr = String((e && e.message) || e);
@@ -560,7 +627,7 @@ async function readSite(site) {
     }
     if (!(mustRe && !(page && (mustRe.test(page.text) || page.text.length > 400)))) break;
     }
-    if (loadLog.length) {
+    if (backTo !== null || loadLog.some((x) => x.startsWith("背景分頁"))) {
       const got = mustRe && page && mustRe.test(page.text);
       loadLog.push(got ? "切到前景後讀到了" : "切到前景後仍只有外框");
     }
