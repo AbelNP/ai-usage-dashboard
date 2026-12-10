@@ -75,6 +75,14 @@ document.getElementById('gear').addEventListener('click', (e) => { e.stopPropaga
 HTML_NOTEBOOK = """<html><body style="margin:0"><iframe src="/notebook-app"
  style="border:0;width:100vw;height:100vh"></iframe></body></html>"""
 
+# Antigravity：第一次載入只畫出外框（Skip to main content／feedback），重新載入後才出現用量
+HTML_AG_SHELL = "<html><body><a href='#m'>Skip to main content</a><div>feedback</div></body></html>"
+HTML_AG = """<html><body><a href='#m'>Skip to main content</a><div>feedback</div><div id="m"></div><script>
+setTimeout(() => { document.getElementById('m').innerText = "Models & Usage\\nGemini Models\\n"
+  + "Weekly Limit Remaining\\n98%\\nFive Hour Limit Remaining\\n100%"; }, 2000);
+</script></body></html>"""
+AG_HITS = [0]
+
 HTML_HIGGS = """<html><body><header style="height:60px">Image Video Audio Arena More
 <button style="position:absolute;top:10px;right:60px;width:110px;height:32px">Upgrade</button>
 <button id="gift" style="position:absolute;top:10px;right:10px;width:32px;height:32px"><svg width="20" height="20"></svg></button>
@@ -103,6 +111,9 @@ class Handler(BaseHTTPRequestHandler):
             body, status, extra = HTML_NOTEBOOK, 200, {}
         elif self.path == "/notebook-app":
             body, status, extra = HTML_NOTEBOOK_APP, 200, {}
+        elif self.path == "/ag":
+            AG_HITS[0] += 1
+            body, status, extra = (HTML_AG_SHELL if AG_HITS[0] == 1 else HTML_AG), 200, {}
         elif self.path == "/higgs":
             body, status, extra = HTML_HIGGS, 200, {}
         elif self.path == "/slow":

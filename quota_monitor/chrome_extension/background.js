@@ -12,6 +12,11 @@ const EXPECT_TEXT = {
   claude: "上限重設|完整重設|使用量額度|limit resets?|full reset|extra usage|usage credits",
   chatgpt: "用量上限重設|完整重置|usage limit reset|full reset",
 };
+// 一定要看到這些字才算讀到（單頁式網頁很慢，常常先只畫出「Skip to main content」之類的外框）：
+// 沒出現就一直等到 30 秒，還是沒有就重新載入分頁再等一次
+const MUST_TEXT = {
+  antigravity: "limit\\s+remaining|fully refresh|models?\\s*(&|and)\\s*usage|模型與用量|剩餘",
+};
 // 已經打開用量視窗的判斷（看到這些字才算完成；不能只看「%」，首頁其他地方也可能有百分比）
 const CLICK_DONE = {
   notebook: "用量與限制|用量和限制|usage (and|&) limits|目前\\s*AI\\s*用量|每週上限",
@@ -389,6 +394,16 @@ async function readSite(site) {
     // 所以要等到「有數字」而且文字連續幾次都沒有再變，才算顯示完成；最多再等 30 秒。
     let page = null;
     let lastErr = "";
+    const mustRe = MUST_TEXT[site.key] ? new RegExp(MUST_TEXT[site.key], "im") : null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) {
+      // 只讀到外框：重新載入分頁再等一次
+      try {
+        await chrome.tabs.reload(tab.id);
+        await waitLoaded(tab.id, 45000);
+        await sleep(3000);
+      } catch (e) { break; }
+    }
     let prevText = null;
     let stable = 0;
     const end = Date.now() + 30000;
@@ -405,7 +420,10 @@ async function readSite(site) {
       // 有些區塊比用量條晚出現（例如 Claude 的「上限重設」）：還沒看到就多等一下（最多約 12 秒）
       if (ready && EXPECT_TEXT[site.key] && !new RegExp(EXPECT_TEXT[site.key], "i").test(page.text) &&
           Date.now() < expectUntil) ready = false;
-      if (page && page.text === prevText) {
+      // 必要的文字還沒出現：不算讀完，繼續等（不管文字有沒有變）
+      // （頁面已經有很多文字只是沒有關鍵字，例如登入頁：照一般規則處理，不硬等）
+      const missing = mustRe && !(page && (mustRe.test(page.text) || page.text.length > 400));
+      if (page && page.text === prevText && !missing) {
         stable += 1;
         // 有數字：連續 3 次（約 3 秒）都一樣就讀；沒有數字（免費方案、登入頁）：多等一下，連續 5 次都一樣才放棄
         if (stable >= (ready ? 2 : 4)) break;
@@ -414,6 +432,8 @@ async function readSite(site) {
       }
       prevText = page ? page.text : null;
       await sleep(1500);
+    }
+    if (!(mustRe && !(page && (mustRe.test(page.text) || page.text.length > 400)))) break;
     }
     const clickLog = [];
     const doneRe = new RegExp(CLICK_DONE[site.key] || "\\d\\s*%", "i");

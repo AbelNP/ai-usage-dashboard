@@ -114,7 +114,8 @@ class RealExtensionTests(unittest.TestCase):
                  ("flow", "Google Flow 點數", site + "/flow"),
                  ("gemini", "Gemini", site + "/slow"),
                  ("notebook", "Gemini Notebook", site + "/notebook"),
-                 ("higgsfield", "Higgsfield 點數", site + "/higgs")]
+                 ("higgsfield", "Higgsfield 點數", site + "/higgs"),
+                 ("antigravity", "Antigravity", site + "/ag")]
         ext = str(ext_bridge.bundled_extension_dir())
         c = Collector()
         with sync_playwright() as p:
@@ -127,7 +128,7 @@ class RealExtensionTests(unittest.TestCase):
                     ctx.wait_for_event("serviceworker", timeout=15_000)
                 bridge = ext_bridge.Bridge(opener=lambda u: ctx.new_page().goto(u))
                 bridge.start(sites, "chrome", c.on_result, c.on_done)
-                for _ in range(240):
+                for _ in range(400):
                     if c.done.is_set():
                         break
                     keep.wait_for_timeout(500)
@@ -155,6 +156,10 @@ class RealExtensionTests(unittest.TestCase):
         self.assertNotIn("CLICKED", higgs.raw.get("extra_text", ""))
         offers = web_reader.parse_offers(higgs.raw["extra_text"])
         self.assertEqual(offers[0].label, "🎁 Higgsfield Isekai")
+        ag = c.results["antigravity"]  # 第一次只有外框：一直等、再重新載入才讀到
+        web_reader.apply_site_parser(ag, "antigravity")
+        self.assertIn(("Gemini・每週（已使用）", "2%"), [(m.label, m.value) for m in ag.metrics],
+                      ag.raw.get("page_text"))
         flow = [(m.label, m.value) for m in c.results["flow"].metrics]  # 自動點開頭像選單才讀得到
         self.assertIn(("剩餘點數", "1,050 點"), flow)
         self.assertIn(("點數重設", "12/27 12:47"), flow)
