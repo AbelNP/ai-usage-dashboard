@@ -1,2 +1,110 @@
-# ai-usage-dashboard
-Windows desktop dashboard for your AI subscription quotas — Claude, ChatGPT, Gemini, Grok and more — with reset countdowns, free-reset alerts and a "which AI to use now" ranking.
+# AI Usage Dashboard
+
+**English** | [繁體中文](README.zh-TW.md)
+
+A Windows desktop app (Python + tkinter) that shows how much of your AI subscriptions and API credits you have left — all in one window — and tells you which service to use right now.
+
+> The app's interface is in Traditional Chinese.
+
+![Web quota tab (test data)](docs/screenshot-web.png)
+
+## Features
+
+- **📊 Web quotas** – reads the usage pages of your subscriptions (or free plans) through your everyday Chrome, so you stay signed in with your own accounts:
+  Claude, ChatGPT, Grok, Gemini, Antigravity, Gemini Notebook, Google Flow, Higgsfield, Copilot, Perplexity, Qwen and Kimi.
+  - Usage bars for 5-hour / daily / weekly limits, with reset times and countdowns.
+  - Detects your plan name (e.g. Claude Pro, ChatGPT Plus, Google AI Pro); you can override it in Settings.
+  - Credit-based services: converts "credits left" into "used / total" (e.g. Google Flow 50 per day + 1,000 per month, Higgsfield monthly credits and reset day).
+  - **Free resets**: shows ChatGPT "usage limit resets" and Claude "full reset" cards with their expiry.
+  - **Higgsfield special offers** from the gift menu, with days left.
+  - **⏰ Deadline alerts**: anything expiring within 3 days turns red, within 7 days orange, and a banner lists the most urgent items.
+- **🏆 Which one should I use?** – ranks every service by remaining quota and time to reset (use what resets soon first, save what is almost empty) and suggests a daily budget.
+- **API credits** – DeepSeek account balance; TypeSafe (Jev) API key check and model list.
+- **🌐 Usage pages** – one button opens any service's official usage or billing page in your browser.
+- **Card buttons** – Open (service home), Log in, Read, Details (raw text that was read).
+
+## How web reading works
+
+None of these services offers an official API for subscription quotas, so the app reads the text on their usage pages.
+
+### Default: your everyday Chrome + the bundled extension
+
+Since Chrome 136, [external programs can no longer control your normal Chrome profile](https://developer.chrome.com/blog/remote-debugging-port), so the app ships a small Manifest V3 extension (`quota_monitor/chrome_extension/`) that does the reading inside the browser.
+
+1. On the web quota tab, click **🧩 Install extension**. The app copies the extension to `%LOCALAPPDATA%\AIQuotaMonitor\chrome-extension`.
+2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and select that folder.
+3. Click **Read**. The app starts a tiny server on `127.0.0.1` and opens a trigger page. The extension then opens each usage page in a background tab, sends the visible text back to the app, and closes the tab.
+
+Notes:
+
+- The extension only talks to the local app, and every read uses a new random token.
+- Some menus (Google Flow, Higgsfield, Gemini Notebook) are opened automatically. The extension only opens menus; it never changes settings or claims offers.
+- When a Google button ignores script-generated clicks, the extension sends a real mouse click through the Chrome debugger API. Chrome shows a "started debugging this browser" bar for a few seconds while this happens.
+- After updating the app, click **⟳ Reload** on the extension in `chrome://extensions`. The app tells you when the extension is out of date.
+- Microsoft Edge works too: choose Edge in Settings and load the extension from `edge://extensions`.
+
+### Alternative: dedicated browser profile
+
+Under **Settings → Web reading → Reading method**, choose the dedicated profile. The app then uses Playwright to launch a separate Chrome profile (`%LOCALAPPDATA%\AIQuotaMonitor\browser-profile`), and you log in to each site once in that window. No extension is needed.
+
+> ⚠ Many AI services' terms of use prohibit automated access to their websites, and doing it may get an account restricted. **Use at your own risk.** Site redesigns or bot checks can break reading, and the numbers are for reference only. Web quotas are read only when you click a button.
+
+## API credits
+
+| Service | Key | Shows |
+|---|---|---|
+| DeepSeek | API key `sk-...` (platform.deepseek.com) | Availability, total balance, topped-up / granted balance |
+| TypeSafe (Jev) | API key (typesafe.ai console, or env `TYPESAFE_API_KEY`) | Key validity and available models; rate-limit usage when the response includes rate-limit headers. TypeSafe has no balance API. Only `GET /v1/models` is called, so no credits are spent. |
+
+API quotas can refresh automatically every 5 / 15 / 30 / 60 minutes.
+
+![API tab (test data)](docs/screenshot.png)
+
+## Install and run (Windows)
+
+1. Install [Python 3.10+](https://www.python.org/downloads/windows/). Tick *Add python.exe to PATH* and keep the *tcl/tk* option.
+2. Double-click `run.bat`. The first run creates a virtual environment and installs dependencies.
+3. The built-in help (❓) opens on first launch. Follow it to install the extension, and enter API keys under ⚙ Settings.
+
+### Build a single .exe
+
+Double-click `build.bat`. The executable is written to `dist\AIUsageDashboard.exe` and runs on PCs without Python. If you are upgrading from an older version, delete `.venv` first.
+
+## Keys and privacy
+
+- API keys are stored in **Windows Credential Manager** (service name `AIQuotaMonitor`), never in files. Environment variables such as `DEEPSEEK_API_KEY` also work and take precedence.
+- Other settings are saved in `%APPDATA%\AIQuotaMonitor\config.json`. (Storage locations keep the app's former name, AI Quota Monitor, so existing keys and settings carry over.)
+- API keys are sent only to each service's official API (`api.deepseek.com`, `api.typesafe.ai`).
+- Page text that is read stays on your computer.
+
+## Development
+
+```bash
+pip install -r requirements.txt
+python -m unittest discover tests     # local fake servers, no real keys needed
+python run_app.py
+```
+
+Set `TEST_CHROMIUM_PATH` to a Chromium binary to also run the end-to-end tests, which load the real extension against mock pages.
+
+```
+quota_monitor/
+  app.py                 GUI (tkinter)
+  config.py              settings and key storage
+  help_text.py           in-app help
+  links.py               "Usage pages" menu
+  ranking.py             "Which one should I use?" ranking
+  web_reader.py          page-text parsing; dedicated-profile mode (Playwright)
+  ext_bridge.py          extension mode: local server, opening the normal browser
+  chrome_extension/      the connector extension (Manifest V3)
+  providers/             API providers (DeepSeek, TypeSafe)
+tests/                   unit tests and browser end-to-end tests
+```
+
+To add an API provider, add a module with `fetch(settings, secrets) -> ProviderResult` under `providers/`, and register it in `PROVIDERS` (`providers/__init__.py`) and in `BRAND` and `SettingsDialog.FIELDS` (`app.py`).
+
+## License
+
+[MIT](LICENSE)
+
+This project is not affiliated with Anthropic, OpenAI, xAI, Google, Microsoft, Perplexity, Alibaba, Moonshot AI, Higgsfield, DeepSeek or TypeSafe. All trademarks belong to their owners.

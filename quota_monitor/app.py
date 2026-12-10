@@ -1,0 +1,1096 @@
+"""AI Usage Dashboard — Windows 桌面 GUI（tkinter）。"""
+from __future__ import annotations
+
+import os
+import queue
+import subprocess
+import sys
+import threading
+import tkinter as tk
+import webbrowser
+from concurrent.futures import ThreadPoolExecutor
+from tkinter import messagebox, ttk
+
+from . import __version__
+from . import config, ext_bridge, help_text, links, ranking, web_reader
+from .providers import PROVIDERS
+from .providers.base import Metric, ProviderResult, describe_error
+
+BRAND = {
+    "deepseek": ("DeepSeek", "#4D6BFE"),
+    "typesafe": ("TypeSafe (Jev)", "#6D28D9"),
+}
+STATUS_TEXT = {
+    "ok": ("● 正常", "#1E8E3E"),
+    "partial": ("● 部分失敗", "#E37400"),
+    "error": ("● 失敗", "#D93025"),
+    "empty": ("● 未設定", "#80868B"),
+    "loading": ("● 查詢中…", "#1A73E8"),
+    "disabled": ("● 已停用", "#80868B"),
+    "nodata": ("● 讀不到資料", "#E37400"),
+    "free": ("● 免費方案", "#1A73E8"),
+}
+DONUT_COLORS = ["#F29900", "#12B5CB", "#1A73E8", "#9334E6", "#E8710A", "#D01884", "#188038", "#A142F4"]
+UNUSED_COLOR = "#E3E5E8"
+REFRESH_CHOICES = {"關閉": 0, "5 分鐘": 5, "15 分鐘": 15, "30 分鐘": 30, "60 分鐘": 60}
+
+
+def pick_font() -> str:
+    return "Microsoft JhengHei UI" if sys.platform == "win32" else "TkDefaultFont"
+
+
+def enable_hi_dpi() -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+# ---------------------------------------------------------------- 卡片
+
+class ProviderCard(ttk.Frame):
+    def __init__(self, master, key: str, on_refresh, font: str, name: str | None = None,
+                 color: str | None = None, extra_buttons=(), refresh_text: str = "⟳",
+                 is_web: bool = False):
+        super().__init__(master, style="Card.TFrame", padding=10)
+        self.key = key
+        self.font = font
+        self.result: ProviderResult | None = None
+        if name is None:
+            name, color = BRAND[key]
+        self.name = name
+        self.is_web = is_web
+
+        head = ttk.Frame(self, style="Inner.TFrame")
+        head.pack(fill="x")
+        tk.Frame(head, bg=color, width=6, height=26).pack(side="left", padx=(0, 8))
+        ttk.Label(head, text=name, style="CardTitle.TLabel").pack(side="left")
+        self.status = ttk.Label(head, text="", style="Card.TLabel")
+        self.status.pack(side="left", padx=10)
+        # 網頁卡片比較窄：按鈕放在標題下面一行
+        btns = head
+        if is_web:
+            btns = ttk.Frame(self, style="Inner.TFrame")
+            btns.pack(fill="x", pady=(6, 0))
+        ttk.Button(btns, text="詳細", width=5, command=self.show_details).pack(side="right")
+        ttk.Button(btns, text=refresh_text, width=3 if refresh_text == "⟳" else 5,
+                   command=lambda: on_refresh(key)).pack(side="right", padx=4)
+        for text, cmd in extra_buttons:
+            ttk.Button(btns, text=text, width=5, command=cmd).pack(side="right")
+
+        ttk.Separator(self).pack(fill="x", pady=8)
+        self.body = ttk.Frame(self, style="Inner.TFrame")
+        self.body.pack(fill="both", expand=True)
+        self.footer = ttk.Label(self, text="", style="Note.TLabel", wraplength=320, justify="left")
+        self.footer.pack(fill="x", pady=(8, 0))
+        self.time_label = ttk.Label(self, text="", style="Note.TLabel")
+        self.time_label.pack(anchor="e")
+        self.bind("<Configure>", self._rewrap)
+
+    def _rewrap(self, event) -> None:
+        wrap = max(200, event.width - 30)
+        self.footer.configure(wraplength=wrap)
+        for child in self.body.winfo_children():
+            if isinstance(child, ttk.Label) and str(child.cget("style")) in ("Error.TLabel", "Note.TLabel"):
+                child.configure(wraplength=wrap)
+
+    def set_status(self, status: str) -> None:
+        text, color = STATUS_TEXT[status]
+        self.status.configure(text=text, foreground=color)
+
+    def set_loading(self) -> None:
+        self.set_status("loading")
+
+    def set_disabled(self) -> None:
+        self.set_status("disabled")
+        self._clear()
+        ttk.Label(self.body, text="此服務已在設定中停用。", style="Note.TLabel").grid(sticky="w")
+
+    def _clear(self) -> None:
+        for w in self.body.winfo_children():
+            w.destroy()
+
+    def show_result(self, res: ProviderResult) -> None:
+        self.result = res
+        status = res.status
+        if self.is_web and isinstance(res.raw, dict) and res.raw.get("plan") == "free":
+            status = "free"
+        elif self.is_web and status == "empty":
+            status = "nodata"
+        self.set_status(status)
+        self._clear()
+        self.body.columnconfigure(1, weight=1)
+        row = 0
+        due = web_reader.deadlines(res) if self.is_web else []
+        if due:
+            # 期限提醒放在卡片最上面：免費重設、限時優惠快到期了
+            name, hrs = due[0]
+            more = f"（另有 {len(due) - 1} 項）" if len(due) > 1 else ""
+            style = "UrgentBanner.TLabel" if web_reader.deadline_level(hrs) == "urgent" else "SoonBanner.TLabel"
+            ttk.Label(self.body, text=f"⏰ {name}：{web_reader.fmt_left(hrs)}後到期{more}", style=style,
+                      wraplength=320, padding=(6, 3)).grid(row=row, column=0, columnspan=2, sticky="ew", pady=(2, 4))
+            row += 1
+        for m in res.metrics:
+            row = self._add_metric(row, m)
+        for err in res.errors:
+            ttk.Label(self.body, text="✖\u00a0" + err, style="Error.TLabel", wraplength=320,
+                      justify="left").grid(row=row, column=0, columnspan=2, sticky="w", pady=2)
+            row += 1
+        notes = list(res.notes)
+        if res.status == "empty" and not self.is_web:
+            notes.append("不知道怎麼取得金鑰？按右上角「❓ 使用說明」。")
+        self.footer.configure(text="\n".join("ℹ\u00a0" + n for n in notes))
+        self.time_label.configure(text="更新於 " + res.fetched_at.strftime("%Y-%m-%d %H:%M:%S"))
+
+    def _add_donut(self, row: int, m: Metric) -> int:
+        """用量分配：甜甜圈圖＋圖例。m.ratio 有值時，圖中間是總共已使用，灰色是未使用。"""
+        ttk.Label(self.body, text=m.label, style="Card.TLabel", wraplength=250, justify="left").grid(
+            row=row, column=0, sticky="w", pady=(4, 2))
+        if m.value:
+            ttk.Label(self.body, text=m.value, style="Value.TLabel").grid(row=row, column=1, sticky="e", pady=(4, 2))
+        row += 1
+        if m.ratio is not None:  # 總共已使用：和其他上限一樣顯示一條進度條
+            row = self._add_bar(row, m)
+        box = ttk.Frame(self.body, style="Inner.TFrame")
+        box.grid(row=row, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        size, hole = 92, 26
+        c = tk.Canvas(box, width=size, height=size, bg="#FFFFFF", highlightthickness=0)
+        c.pack(side="left")
+        legend = ttk.Frame(box, style="Inner.TFrame")
+        legend.pack(side="left", padx=(12, 0))
+        items = [(name, v, DONUT_COLORS[i % len(DONUT_COLORS)]) for i, (name, v) in enumerate(m.slices or [])]
+        if m.ratio is not None:  # 總數模式：剩下的是未使用
+            unused = max(0.0, 100.0 - sum(v for _n, v, _c in items))
+            if unused >= 0.5:
+                items.append(("未使用", unused, UNUSED_COLOR))
+        total = sum(v for _n, v, _c in items) or 1.0
+        start = 90.0
+        for _name, v, color in items:
+            extent = -359.99 * v / total
+            if abs(extent) >= 0.3:
+                c.create_arc(3, 3, size - 3, size - 3, start=start, extent=extent, fill=color,
+                             outline="#FFFFFF", width=1, style="pieslice")
+            start += extent
+        c.create_oval(hole, hole, size - hole, size - hole, fill="#FFFFFF", outline="")
+        center = m.value or "分配"
+        c.create_text(size / 2, size / 2, text=center, font=(self.font, 10, "bold"), fill="#202124")
+        for name, v, color in items:
+            line = ttk.Frame(legend, style="Inner.TFrame")
+            line.pack(anchor="w", pady=1)
+            tk.Label(line, text="●", fg=color, bg="#FFFFFF", font=(self.font, 10)).pack(side="left")
+            ttk.Label(line, text=f"{name}  {v:g}%", style="Card.TLabel").pack(side="left", padx=(2, 0))
+        return row + 1
+
+    def _add_bar(self, row: int, m: Metric) -> int:
+        danger = (1 - m.ratio) if m.higher_is_better else m.ratio
+        style = ("Red" if danger >= 0.9 else "Amber" if danger >= 0.7 else "Green") + ".Horizontal.TProgressbar"
+        bar = ttk.Progressbar(self.body, style=style, maximum=1.0, value=max(0.0, min(1.0, m.ratio)))
+        bar.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        return row + 1
+
+    def _add_metric(self, row: int, m: Metric) -> int:
+        if m.slices:
+            return self._add_donut(row, m)
+        # 數值較長時（例如「12/13 06:08 到期」），標籤換行讓出空間
+        wrap = 175 if len(m.value) > 8 else 250
+        ttk.Label(self.body, text=m.label, style="Card.TLabel", wraplength=wrap, justify="left").grid(
+            row=row, column=0, sticky="w", pady=2)
+        level = web_reader.deadline_level(m.deadline_hours)
+        value_style = {"urgent": "UrgentValue.TLabel", "soon": "SoonValue.TLabel"}.get(level, "Value.TLabel")
+        value_text = ("⏰ " + m.value) if level == "urgent" and m.value else m.value
+        val = ttk.Label(self.body, text=value_text, style=value_style, anchor="e", justify="right")
+        if len(m.label) <= 4:
+            # 標籤很短（例如「方案」）：數值可以延伸到左欄，長的方案名稱（Google AI Pro）才不會被其他列的長標籤擠掉
+            val.grid(row=row, column=0, columnspan=2, sticky="e", pady=2, padx=(48, 0))
+        else:
+            val.grid(row=row, column=1, sticky="e", pady=2, padx=(12, 0))
+        row += 1
+        if m.ratio is not None:
+            row = self._add_bar(row, m)
+        if m.hint:
+            note_style = {"urgent": "UrgentNote.TLabel", "soon": "SoonNote.TLabel"}.get(level, "Note.TLabel")
+            ttk.Label(self.body, text=m.hint, style=note_style, wraplength=320).grid(
+                row=row, column=0, columnspan=2, sticky="w")
+            row += 1
+        return row
+
+    def show_details(self) -> None:
+        win = tk.Toplevel(self)
+        win.title(f"{self.name} — 原始資料")
+        win.geometry("720x520")
+        text = tk.Text(win, wrap="none", font=("Consolas", 10))
+        ys = ttk.Scrollbar(win, orient="vertical", command=text.yview)
+        xs = ttk.Scrollbar(win, orient="horizontal", command=text.xview)
+        text.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
+        ys.pack(side="right", fill="y")
+        xs.pack(side="bottom", fill="x")
+        text.pack(fill="both", expand=True)
+        if self.result is None:
+            text.insert("1.0", "尚未查詢。")
+        else:
+            parts = []
+            if self.result.errors:
+                parts.append("【錯誤】\n" + "\n".join(self.result.errors))
+            if self.result.notes:
+                parts.append("【說明】\n" + "\n".join(self.result.notes))
+            raw = self.result.raw
+            if "page_text" in raw:
+                parts.append(f"【網址】\n{raw.get('url')}\n實際停留：{raw.get('final_url')}")
+                parts.append("【讀到的頁面文字】\n" + raw["page_text"])
+            else:
+                parts.append("【原始回應】\n" + self.result.raw_text())
+            text.insert("1.0", "\n\n".join(parts))
+        text.configure(state="disabled")
+
+
+# ---------------------------------------------------------------- 說明視窗
+
+class HelpDialog(tk.Toplevel):
+    def __init__(self, master, font: str, select: str | None = None, on_open_settings=None):
+        super().__init__(master)
+        self.title("使用說明")
+        self.geometry("760x600")
+        self.transient(master)
+        nb = ttk.Notebook(self)
+        nb.pack(fill="both", expand=True, padx=10, pady=(10, 0))
+        tabs = {"general": self._tab(nb, help_text.GENERAL, [], font)}
+        nb.add(tabs["general"], text="總覽")
+        tabs["web"] = self._tab(nb, help_text.WEB, [], font)
+        nb.add(tabs["web"], text="網頁額度")
+        nb.select(tabs["web"])
+        for key, info in help_text.PROVIDERS.items():
+            tabs[key] = self._tab(nb, info["text"], info["links"], font)
+            nb.add(tabs[key], text=info["title"])
+        if select in tabs:
+            nb.select(tabs[select])
+        bottom = ttk.Frame(self, padding=10)
+        bottom.pack(fill="x")
+        ttk.Button(bottom, text="關閉", command=self.destroy).pack(side="right")
+        if on_open_settings:
+            ttk.Button(bottom, text="⚙ 前往設定",
+                       command=lambda: (self.destroy(), on_open_settings())).pack(side="right", padx=6)
+
+    @staticmethod
+    def _tab(nb, body: str, links, font: str) -> ttk.Frame:
+        f = ttk.Frame(nb, padding=10)
+        if links:
+            bar = ttk.Frame(f)
+            bar.pack(fill="x", pady=(0, 8))
+            for label, url in links:
+                ttk.Button(bar, text="🌐 " + label,
+                           command=lambda u=url: webbrowser.open(u)).pack(side="left", padx=(0, 6))
+        text = tk.Text(f, wrap="word", font=(font, 10), relief="flat", padx=8, pady=6,
+                       background="#FFFFFF")
+        sb = ttk.Scrollbar(f, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        text.pack(fill="both", expand=True)
+        text.insert("1.0", body)
+        text.configure(state="disabled")
+        return f
+
+
+class ExtensionDialog(tk.Toplevel):
+    """一步步安裝「AI Usage Dashboard 連接器」擴充功能（載入未封裝項目）。"""
+
+    def __init__(self, master, font: str, browser: str):
+        super().__init__(master)
+        self.title("安裝擴充功能")
+        self.transient(master)
+        self.resizable(False, False)
+        self.browser = browser
+        name = "Microsoft Edge" if browser == "msedge" else "Google Chrome"
+        page = "edge://extensions" if browser == "msedge" else "chrome://extensions"
+        dev = "左下角" if browser == "msedge" else "右上角"
+        try:
+            self.ext_dir = ext_bridge.prepare_extension()
+            err = ""
+        except Exception as exc:  # noqa: BLE001
+            self.ext_dir = ext_bridge.bundled_extension_dir()
+            err = f"（無法複製擴充功能：{describe_error(exc)}）"
+        f = ttk.Frame(self, padding=16)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text=f"在你平常的 {name} 安裝「AI Usage Dashboard 連接器」（只需一次）",
+                  font=(font, 12, "bold")).pack(anchor="w")
+        ttk.Label(f, wraplength=620, justify="left", text=(
+            f"安裝後，程式按「讀取」時會請 {name} 在背景分頁打開各家用量頁面，"
+            "直接沿用你平常的登入狀態，不需要再登入一次。")).pack(anchor="w", pady=(4, 10))
+        steps = [
+            (f"① 在 {name} 的網址列輸入 {page} 並按 Enter（可按右邊按鈕複製網址）",
+             "複製網址", lambda: self._copy(page)),
+            (f"② 打開{dev}的「開發人員模式」", None, None),
+            ("③ 按「載入未封裝項目」，選擇下面這個資料夾（可按右邊按鈕開啟資料夾）",
+             "開啟資料夾", self._open_folder),
+            ("④ 列表中出現「AI Usage Dashboard 連接器」且已啟用，就完成了", None, None),
+        ]
+        for text, btn, cmd in steps:
+            row = ttk.Frame(f)
+            row.pack(fill="x", pady=3)
+            ttk.Label(row, text=text, wraplength=500, justify="left").pack(side="left")
+            if btn:
+                ttk.Button(row, text=btn, command=cmd).pack(side="right")
+        path = ttk.Entry(f, width=80)
+        path.insert(0, str(self.ext_dir))
+        path.configure(state="readonly")
+        path.pack(fill="x", pady=(8, 0))
+        ttk.Label(f, wraplength=620, justify="left", foreground="#5F6368", text=(
+            "說明：擴充功能只能讀取 claude.ai、chatgpt.com、grok.com、account.microsoft.com、"
+            "www.perplexity.ai、higgsfield.ai、gemini.google.com 這幾個網站，只和本機（127.0.0.1）上的本程式通訊，"
+            "並且只在你按「讀取」時動作。瀏覽器啟動時若提示「停用開發人員模式擴充功能」，"
+            "選擇保留即可。程式更新後，請到擴充功能頁按一次「重新載入」。" + err)).pack(
+            anchor="w", pady=(10, 0))
+        bottom = ttk.Frame(f)
+        bottom.pack(fill="x", pady=(14, 0))
+        ttk.Button(bottom, text="關閉", command=self.destroy).pack(side="right")
+
+    def _copy(self, text: str) -> None:
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        messagebox.showinfo("已複製", f"已複製 {text}\n請貼到瀏覽器的網址列後按 Enter。", parent=self)
+
+    def _open_folder(self) -> None:
+        try:
+            if sys.platform == "win32":
+                os.startfile(str(self.ext_dir))  # noqa: S606
+            else:
+                subprocess.Popen(["xdg-open", str(self.ext_dir)])
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("無法開啟資料夾", describe_error(exc), parent=self)
+
+
+# ---------------------------------------------------------------- 建議排行
+
+TIER_COLORS = {"推薦": "#1E8E3E", "快重設": "#0B8043", "可以用": "#1A73E8", "省著用": "#E37400", "暫停": "#D93025",
+               "免費方案": "#5F6368", "點數制": "#7B61FF", "未讀取": "#9AA0A6"}
+
+
+class RankingDialog(tk.Toplevel):
+    """「現在建議用哪家」：依剩餘額度與重設時間排序。"""
+
+    def __init__(self, master, ranks: list, font: str):
+        super().__init__(master)
+        self.title("建議用哪家")
+        self.transient(master)
+        self.geometry("1060x520")
+        ttk.Label(self, text="🏆 現在建議用哪家", font=(font, 14, "bold")).pack(anchor="w", padx=14, pady=(12, 2))
+        ttk.Label(self, wraplength=1020, justify="left", text=(
+            "依最近一次「讀取」的結果排序：以每家最緊的上限為準，剩餘越多越前面；"
+            "24 小時內會重設、而且還剩 10% 以上的優先用掉（不用就浪費了）；免費方案排在同樣額度的付費方案後面。"
+            "免費方案適合簡單工作，點數制依剩餘點數決定。")).pack(anchor="w", padx=14, pady=(0, 8))
+        cols = ("rank", "name", "tier", "left", "basis", "reset", "advice")
+        heads = ("#", "服務", "建議", "剩餘", "依據（最緊的上限）", "重設", "說明")
+        widths = (36, 130, 80, 60, 230, 110, 390)
+        tree = ttk.Treeview(self, columns=cols, show="headings", height=14)
+        for c, h, w in zip(cols, heads, widths):
+            tree.heading(c, text=h)
+            tree.column(c, width=w, anchor="center" if c in ("rank", "tier", "left") else "w", stretch=c == "advice")
+        for tier, color in TIER_COLORS.items():
+            tree.tag_configure(tier, foreground=color)
+        n = 0
+        for r in ranks:
+            shown = "—" if r.tier == "未讀取" else str(n := n + 1)
+            tree.insert("", "end", tags=(r.tier,), values=(
+                shown, r.name, r.tier, r.remaining_text, r.basis or "—", ranking.fmt_hours(r.reset_hours), r.advice))
+        tree.pack(fill="both", expand=True, padx=14)
+        ttk.Button(self, text="關閉", command=self.destroy).pack(anchor="e", padx=14, pady=10)
+
+
+# ---------------------------------------------------------------- 設定視窗
+
+class SettingsDialog(tk.Toplevel):
+    FIELDS = {
+        "deepseek": [
+            ("api_key", "API 金鑰（sk-…，一般金鑰即可）", True),
+        ],
+        "typesafe": [
+            ("api_key", "API 金鑰（TypeSafe 主控台建立）", True),
+        ],
+    }
+
+    def __init__(self, master, settings: dict, on_save):
+        super().__init__(master)
+        self.title("設定")
+        self.transient(master)
+        self.resizable(False, False)
+        self.settings = settings
+        self.on_save = on_save
+        self.vars: dict[str, dict[str, tk.Variable]] = {}
+        self.secret_entries: list[ttk.Entry] = []
+
+        nb = ttk.Notebook(self)
+        nb.pack(fill="both", expand=True, padx=10, pady=10)
+        nb.add(self._web_tab(nb), text="網頁讀取")
+        for key in PROVIDERS:
+            nb.add(self._provider_tab(nb, key), text=BRAND[key][0] + " API")
+        nb.add(self._general_tab(nb), text="一般")
+
+        bottom = ttk.Frame(self, padding=(10, 0, 10, 10))
+        bottom.pack(fill="x")
+        self.show_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(bottom, text="顯示金鑰", variable=self.show_var,
+                        command=self._toggle_show).pack(side="left")
+        ttk.Button(bottom, text="取消", command=self.destroy).pack(side="right")
+        ttk.Button(bottom, text="儲存", command=self._save).pack(side="right", padx=6)
+        self.grab_set()
+
+    def _provider_tab(self, nb, key: str) -> ttk.Frame:
+        f = ttk.Frame(nb, padding=12)
+        ps = self.settings["providers"][key]
+        secrets = config.get_secrets(key, include_env=False)
+        v: dict[str, tk.Variable] = {}
+        v["enabled"] = tk.BooleanVar(value=ps.get("enabled", True))
+        ttk.Checkbutton(f, text="啟用", variable=v["enabled"]).grid(row=0, column=0, sticky="w")
+        ttk.Button(f, text="❓ 如何取得金鑰？",
+                   command=lambda k=key: HelpDialog(self, pick_font(), select=k)).grid(
+            row=0, column=1, sticky="e")
+        row = 1
+        for field, label, secret in self.FIELDS[key]:
+            ttk.Label(f, text=label).grid(row=row, column=0, sticky="w", pady=(8, 0), columnspan=2)
+            initial = secrets.get(field, "") if secret else ps.get(field, "")
+            v[field] = tk.StringVar(value=initial)
+            e = ttk.Entry(f, textvariable=v[field], width=58, show="•" if secret else "")
+            e.grid(row=row + 1, column=0, columnspan=2, sticky="ew")
+            if secret:
+                self.secret_entries.append(e)
+            row += 2
+        self.vars[key] = v
+        return f
+
+    BROWSERS = {"Google Chrome": "chrome", "Microsoft Edge": "msedge"}
+    MODES = {"平常的瀏覽器＋擴充功能（沿用登入，建議）": "extension",
+             "專用瀏覽器設定檔（需在程式開的視窗另外登入）": "profile"}
+
+    def _web_tab(self, nb) -> ttk.Frame:
+        f = ttk.Frame(nb, padding=12)
+        web = self.settings["web"]
+        ttk.Label(f, text="「網頁額度」分頁使用的瀏覽器與網址。網站改版後網址失效時，可在這裡修改。",
+                  wraplength=560, justify="left").grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(f, text="讀取方式").grid(row=1, column=0, sticky="w", pady=(10, 0))
+        mode = next((k for k, v in self.MODES.items() if v == web.get("mode")), next(iter(self.MODES)))
+        self.web_mode = tk.StringVar(value=mode)
+        ttk.Combobox(f, textvariable=self.web_mode, values=list(self.MODES), state="readonly",
+                     width=44).grid(row=1, column=1, columnspan=2, sticky="w", pady=(10, 0))
+        ttk.Label(f, text="瀏覽器").grid(row=2, column=0, sticky="w", pady=(6, 0))
+        label = next((k for k, v in self.BROWSERS.items() if v == web.get("browser")), "Google Chrome")
+        self.web_browser = tk.StringVar(value=label)
+        ttk.Combobox(f, textvariable=self.web_browser, values=list(self.BROWSERS), state="readonly",
+                     width=18).grid(row=2, column=1, sticky="w", pady=(6, 0))
+        self.web_headless = tk.BooleanVar(value=web.get("headless", False))
+        ttk.Checkbutton(f, text="專用瀏覽器模式：讀取時隱藏視窗（較容易被網站的機器人驗證擋下）",
+                        variable=self.web_headless).grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 6))
+        ttk.Label(f, text="方案（空白＝自動偵測）").grid(row=3, column=3, sticky="w", padx=(6, 0))
+        self.web_vars: dict[str, tuple[tk.BooleanVar, tk.StringVar, tk.StringVar]] = {}
+        for i, (key, site) in enumerate(web_reader.DEFAULT_SITES.items(), start=4):
+            ss = web["sites"].get(key, {})
+            en = tk.BooleanVar(value=ss.get("enabled", True))
+            url = tk.StringVar(value=ss.get("url") or site["url"])
+            ttk.Checkbutton(f, text=site["name"], variable=en).grid(row=i, column=0, sticky="w", pady=2)
+            ttk.Entry(f, textvariable=url, width=46).grid(row=i, column=1, columnspan=2, sticky="w", pady=2)
+            plan = tk.StringVar(value=ss.get("plan", ""))
+            ttk.Entry(f, textvariable=plan, width=20).grid(row=i, column=3, sticky="w", padx=(6, 0), pady=2)
+            self.web_vars[key] = (en, url, plan)
+        row = 4 + len(web_reader.DEFAULT_SITES)
+        # Grok 用量頁只寫重設日期，時間由使用者設定（每個帳號依訂閱時間不同）
+        gr = web.get("weekly_reset", {}).get("grok", {})
+        ttk.Label(f, text="Grok 每週重設").grid(row=row, column=0, sticky="w", pady=(10, 0))
+        wbox = ttk.Frame(f)
+        wbox.grid(row=row, column=1, columnspan=2, sticky="w", pady=(10, 0))
+        self.grok_weekday = tk.StringVar(value="週" + web_reader.WEEKDAYS[int(gr.get("weekday", 4)) % 7])
+        ttk.Combobox(wbox, textvariable=self.grok_weekday, state="readonly", width=5,
+                     values=["週" + d for d in web_reader.WEEKDAYS]).pack(side="left")
+        self.grok_time = tk.StringVar(value=gr.get("time", ""))
+        ttk.Entry(wbox, textvariable=self.grok_time, width=7).pack(side="left", padx=6)
+        ttk.Label(wbox, text="（24 小時制，例如 01:13；留空則照網頁顯示）").pack(side="left")
+        row += 1
+        ttk.Label(f, text="Higgsfield 點數").grid(row=row, column=0, sticky="w", pady=(6, 0))
+        hbox = ttk.Frame(f)
+        hbox.grid(row=row, column=1, columnspan=2, sticky="w", pady=(6, 0))
+        self.higgs_total = tk.StringVar(value=str(web.get("credit_totals", {}).get("higgsfield", "") or ""))
+        ttk.Entry(hbox, textvariable=self.higgs_total, width=8).pack(side="left")
+        ttk.Label(hbox, text="每月").pack(side="left", padx=(10, 0))
+        hr = web.get("monthly_reset", {}).get("higgsfield", {})
+        self.higgs_day = tk.StringVar(value=str(hr.get("day", "") or ""))
+        ttk.Entry(hbox, textvariable=self.higgs_day, width=4).pack(side="left", padx=2)
+        ttk.Label(hbox, text="號").pack(side="left")
+        self.higgs_time = tk.StringVar(value=hr.get("time", ""))
+        ttk.Entry(hbox, textvariable=self.higgs_time, width=7).pack(side="left", padx=4)
+        ttk.Label(hbox, text="重設（留空則不顯示）").pack(side="left")
+        row += 1
+        ttk.Label(f, text="Google Flow 點數").grid(row=row, column=0, sticky="w", pady=(6, 0))
+        fbox = ttk.Frame(f)
+        fbox.grid(row=row, column=1, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Label(fbox, text="每天").pack(side="left")
+        self.flow_daily = tk.StringVar(value=str(web.get("credit_daily", {}).get("flow", "") or ""))
+        ttk.Entry(fbox, textvariable=self.flow_daily, width=6).pack(side="left", padx=2)
+        ttk.Label(fbox, text="點 ＋ 每月").pack(side="left")
+        self.flow_total = tk.StringVar(value=str(web.get("credit_totals", {}).get("flow", "") or ""))
+        ttk.Entry(fbox, textvariable=self.flow_total, width=8).pack(side="left", padx=2)
+        ttk.Label(fbox, text="點（Google AI Pro：50＋1000；留空則只顯示剩餘）").pack(side="left")
+        row += 1
+        ttk.Button(f, text="清除專用瀏覽器的登入資料", command=self._clear_web_profile).grid(
+            row=row, column=0, columnspan=2, sticky="w", pady=(12, 0))
+        ttk.Label(f, text="專用瀏覽器資料位置：" + str(web_reader.profile_dir()), style="TLabel",
+                  wraplength=560).grid(row=row + 1, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        return f
+
+    def _clear_web_profile(self) -> None:
+        if messagebox.askyesno("清除網頁登入資料",
+                               "會刪除本程式專用瀏覽器的所有登入狀態（不影響你平常用的瀏覽器）。\n確定要清除嗎？",
+                               parent=self):
+            web_reader.clear_profile()
+            messagebox.showinfo("完成", "已清除。下次讀取前請重新登入。", parent=self)
+
+    def _general_tab(self, nb) -> ttk.Frame:
+        f = ttk.Frame(nb, padding=12)
+        ttk.Label(f, text="金鑰儲存在 Windows 認證管理員（服務名稱 AIQuotaMonitor），\n"
+                          "其餘設定存在：\n" + str(config.config_path()),
+                  justify="left").pack(anchor="w")
+        ttk.Label(f, text="\n也可以用環境變數提供金鑰（優先使用）：\n" +
+                          "\n".join(sorted(set(config.ENV_VARS.values()))),
+                  justify="left").pack(anchor="w")
+        return f
+
+    def _toggle_show(self) -> None:
+        for e in self.secret_entries:
+            e.configure(show="" if self.show_var.get() else "•")
+
+    def _save(self) -> None:
+        try:
+            for key, v in self.vars.items():
+                ps = self.settings["providers"][key]
+                ps["enabled"] = bool(v["enabled"].get())
+                for field, _label, secret in self.FIELDS[key]:
+                    value = v[field].get().strip()
+                    if secret:
+                        config.set_secret(key, field, value)
+                    else:
+                        ps[field] = value
+            web = self.settings["web"]
+            t = self.grok_time.get().strip()
+            if t:
+                parts = t.replace("：", ":").split(":")
+                if len(parts) != 2 or not all(p.isdigit() for p in parts) or int(parts[0]) > 23 or int(parts[1]) > 59:
+                    raise ValueError("Grok 每週重設時間請用 24 小時制的「時:分」，例如 01:13")
+                t = f"{int(parts[0]):02d}:{int(parts[1]):02d}"
+            web.setdefault("weekly_reset", {})["grok"] = {
+                "weekday": web_reader.WEEKDAYS.index(self.grok_weekday.get()[-1]), "time": t}
+            ht = self.higgs_total.get().strip().replace(",", "")
+            if ht and not ht.isdigit():
+                raise ValueError("Higgsfield 每月點數請填整數，例如 1000")
+            web.setdefault("credit_totals", {})["higgsfield"] = int(ht) if ht else 0
+            hd, htm = self.higgs_day.get().strip(), self.higgs_time.get().strip().replace("：", ":")
+            if hd or htm:
+                parts = htm.split(":")
+                if (not hd.isdigit() or not 1 <= int(hd) <= 31 or len(parts) != 2
+                        or not all(p.isdigit() for p in parts) or int(parts[0]) > 23 or int(parts[1]) > 59):
+                    raise ValueError("Higgsfield 每月重設請填日期（1~31）和 24 小時制時間，例如 27 號 02:19")
+                web.setdefault("monthly_reset", {})["higgsfield"] = {
+                    "day": int(hd), "time": f"{int(parts[0]):02d}:{int(parts[1]):02d}"}
+            else:
+                web.setdefault("monthly_reset", {}).pop("higgsfield", None)
+            fd = self.flow_daily.get().strip().replace(",", "")
+            ft = self.flow_total.get().strip().replace(",", "")
+            if (fd and not fd.isdigit()) or (ft and not ft.isdigit()):
+                raise ValueError("Google Flow 點數請填整數，例如每天 50、每月 1000")
+            web.setdefault("credit_daily", {})["flow"] = int(fd) if fd else 0
+            web.setdefault("credit_totals", {})["flow"] = int(ft) if ft else 0
+            web["mode"] = self.MODES[self.web_mode.get()]
+            web["browser"] = self.BROWSERS[self.web_browser.get()]
+            web["headless"] = bool(self.web_headless.get())
+            for key, (en, url, plan) in self.web_vars.items():
+                web["sites"][key] = {"enabled": bool(en.get()), "url": url.get().strip(),
+                                     "plan": plan.get().strip()}
+            config.save_settings(self.settings)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("無法儲存", describe_error(exc), parent=self)
+            return
+        self.destroy()
+        self.on_save()
+
+
+# ---------------------------------------------------------------- 主視窗
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title(f"AI Usage Dashboard v{__version__}")
+        self.geometry("1360x880")
+        self.minsize(1000, 520)
+        self.configure(bg="#F1F3F4")
+        self.font = pick_font()
+        self._setup_style()
+
+        self.settings = config.load_settings()
+        self.results: queue.Queue = queue.Queue()
+        self.executor = ThreadPoolExecutor(max_workers=3)
+        self.pending: set[str] = set()
+        self.lock = threading.Lock()
+        self.auto_job: str | None = None
+
+        top = ttk.Frame(self, padding=(14, 12), style="Top.TFrame")
+        top.pack(fill="x")
+        ttk.Label(top, text="AI Usage Dashboard", style="AppTitle.TLabel").pack(side="left")
+        ttk.Button(top, text="⚙ 設定", command=self.open_settings).pack(side="right")
+        ttk.Button(top, text="❓ 使用說明", command=self.open_help).pack(side="right", padx=(0, 6))
+        self.links_btn = ttk.Button(top, text="🌐 用量頁面", command=self._show_links_menu)
+        self.links_btn.pack(side="right", padx=(0, 6))
+        self.links_menu = self._build_links_menu()
+        ttk.Button(top, text="⟳ 更新 API 額度", command=self.refresh_all).pack(side="right", padx=6)
+        self.refresh_var = tk.StringVar(value=self._refresh_label())
+        cb = ttk.Combobox(top, textvariable=self.refresh_var, values=list(REFRESH_CHOICES),
+                          state="readonly", width=8)
+        cb.pack(side="right", padx=(4, 12))
+        cb.bind("<<ComboboxSelected>>", self._on_refresh_choice)
+        ttk.Label(top, text="API 自動更新：", style="Top.TLabel").pack(side="right")
+
+
+        self.statusbar = ttk.Label(self, text="", style="Status.TLabel", padding=(14, 4))
+        self.statusbar.pack(fill="x", side="bottom")
+
+        self.notebook = ttk.Notebook(self)
+        self.notebook.pack(fill="both", expand=True, padx=8, pady=(6, 4))
+        self.web_executor = ThreadPoolExecutor(max_workers=1)
+        self.web_busy = False
+        self.web_cards: dict[str, ProviderCard] = {}
+        self.bridge = ext_bridge.Bridge()
+        if ext_bridge.installed_extension_dir().exists():
+            try:  # 已安裝過：把新版擴充功能檔案更新過去，使用者只要在 chrome://extensions 按重新載入
+                ext_bridge.prepare_extension()
+            except OSError:
+                pass
+        self.notebook.add(self._build_web_tab(), text="  📊 網頁額度  ")
+        grid = ttk.Frame(self.notebook, padding=(4, 0, 4, 0), style="Bg.TFrame")
+        self.notebook.add(grid, text="  API 額度（自動查詢）  ")
+        self.cards: dict[str, ProviderCard] = {}
+        for i, key in enumerate(PROVIDERS):
+            card = ProviderCard(grid, key, self.refresh_one, self.font)
+            card.grid(row=0, column=i, sticky="nsew", padx=6, pady=8)
+            self.cards[key] = card
+        for i in range(max(3, len(PROVIDERS))):
+            grid.columnconfigure(i, weight=1, uniform="cards")
+        grid.rowconfigure(0, weight=1)
+        self._update_statusbar()
+
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.after(150, self._poll)
+        self.after(300, self.refresh_all)
+        if not self.settings.get("help_shown"):
+            self.settings["help_shown"] = True  # 第一次使用：自動打開說明
+            config.save_settings(self.settings)
+            self.after(600, self.open_help)
+        self._schedule_auto()
+
+    # ---- 樣式
+    def _setup_style(self) -> None:
+        s = ttk.Style(self)
+        if "vista" in s.theme_names():
+            s.theme_use("vista")
+        elif "clam" in s.theme_names():
+            s.theme_use("clam")
+        f = self.font
+        s.configure(".", font=(f, 10))
+        s.configure("Bg.TFrame", background="#F1F3F4")
+        s.configure("Top.TFrame", background="#FFFFFF")
+        s.configure("Top.TLabel", background="#FFFFFF")
+        s.configure("Links.TFrame", background="#F8F9FA")
+        s.configure("Links.TLabel", background="#F8F9FA", foreground="#3C4043")
+        s.configure("AppTitle.TLabel", background="#FFFFFF", font=(f, 15, "bold"))
+        s.configure("Card.TFrame", background="#FFFFFF", relief="solid", borderwidth=1)
+        s.configure("Inner.TFrame", background="#FFFFFF", relief="flat", borderwidth=0)
+        s.configure("Card.TLabel", background="#FFFFFF")
+        s.configure("CardTitle.TLabel", background="#FFFFFF", font=(f, 14, "bold"))
+        s.configure("Value.TLabel", background="#FFFFFF", font=(f, 10, "bold"))
+        s.configure("Note.TLabel", background="#FFFFFF", foreground="#5F6368", font=(f, 9))
+        s.configure("Error.TLabel", background="#FFFFFF", foreground="#D93025", font=(f, 9))
+        # 期限提醒：3 天內紅色、7 天內橘色
+        s.configure("UrgentValue.TLabel", background="#FFFFFF", foreground="#D93025", font=(f, 10, "bold"))
+        s.configure("SoonValue.TLabel", background="#FFFFFF", foreground="#E37400", font=(f, 10, "bold"))
+        s.configure("UrgentNote.TLabel", background="#FFFFFF", foreground="#D93025", font=(f, 9, "bold"))
+        s.configure("SoonNote.TLabel", background="#FFFFFF", foreground="#E37400", font=(f, 9))
+        s.configure("UrgentBanner.TLabel", background="#FCE8E6", foreground="#C5221F", font=(f, 9, "bold"))
+        s.configure("SoonBanner.TLabel", background="#FEF7E0", foreground="#B06000", font=(f, 9, "bold"))
+        s.configure("Deadline.TLabel", background="#FCE8E6", foreground="#C5221F", font=(f, 10, "bold"))
+        s.configure("Status.TLabel", background="#E8EAED", foreground="#3C4043", font=(f, 9))
+        for name, color in (("Green", "#34A853"), ("Amber", "#FBBC04"), ("Red", "#EA4335")):
+            s.configure(f"{name}.Horizontal.TProgressbar", background=color, troughcolor="#E8EAED",
+                        thickness=8)
+
+    # ---- 查詢
+    def refresh_all(self) -> None:
+        for key in PROVIDERS:
+            self.refresh_one(key)
+
+    def refresh_one(self, key: str) -> None:
+        ps = self.settings["providers"][key]
+        card = self.cards[key]
+        if not ps.get("enabled", True):
+            card.set_disabled()
+            return
+        with self.lock:
+            if key in self.pending:
+                return
+            self.pending.add(key)
+        card.set_loading()
+        self._update_statusbar()
+        secrets = config.get_secrets(key)
+        settings = dict(ps)
+        self.executor.submit(self._worker, key, settings, secrets)
+
+    def _worker(self, key: str, settings: dict, secrets: dict) -> None:
+        try:
+            res = PROVIDERS[key].fetch(settings, secrets)
+        except Exception as exc:  # noqa: BLE001
+            res = ProviderResult(BRAND[key][0], errors=[describe_error(exc)])
+        self.results.put(("api", key, res))
+
+    def _poll(self) -> None:
+        try:
+            while True:
+                kind, key, res = self.results.get_nowait()
+                if kind == "api":
+                    with self.lock:
+                        self.pending.discard(key)
+                    self.cards[key].show_result(res)
+                elif kind == "web":
+                    wr = self.settings["web"].get("weekly_reset", {}).get(key)
+                    if wr and wr.get("time"):
+                        try:
+                            web_reader.apply_weekly_reset(res, int(wr.get("weekday", 0)), wr["time"])
+                        except (ValueError, TypeError):
+                            pass  # 設定格式不對就照網頁原樣顯示
+                    total = self.settings["web"].get("credit_totals", {}).get(key)
+                    if total:
+                        try:
+                            daily = self.settings["web"].get("credit_daily", {}).get(key) or 0
+                            web_reader.apply_credit_total(res, float(total), float(daily))
+                        except (ValueError, TypeError):
+                            pass
+                    mr = self.settings["web"].get("monthly_reset", {}).get(key)
+                    if mr and mr.get("day") and mr.get("time"):
+                        try:
+                            web_reader.apply_monthly_reset(res, int(mr["day"]), mr["time"])
+                        except (ValueError, TypeError):
+                            pass
+                    web_reader.apply_site_parser(res, key)
+                    plan = self.settings["web"]["sites"].get(key, {}).get("plan", "")
+                    web_reader.apply_plan(res, key, plan)
+                    web_reader.apply_offers(res, key)
+                    web_reader.apply_free_resets(res)
+                    self.web_cards[key].show_result(res)
+                    self._update_ranking_hint()
+                    self._update_deadline_bar()
+                elif kind == "web_done":
+                    self.web_busy = False
+                    if res:
+                        messagebox.showerror("網頁讀取", res, parent=self)
+                self._update_statusbar()
+        except queue.Empty:
+            pass
+        self.after(150, self._poll)
+
+    # ---- 網頁額度
+    def _build_web_tab(self) -> ttk.Frame:
+        tab = ttk.Frame(self.notebook, style="Bg.TFrame")
+        bar = ttk.Frame(tab, padding=(10, 8), style="Bg.TFrame")
+        bar.pack(fill="x")
+        ttk.Button(bar, text="▶ 全部讀取", command=lambda: self.read_web(None)).pack(side="left")
+        ttk.Button(bar, text="🧩 安裝擴充功能", command=self.open_extension_setup).pack(side="left", padx=(6, 0))
+        ttk.Button(bar, text="🏆 建議用哪家", command=self.open_ranking).pack(side="left", padx=(6, 0))
+        ttk.Button(bar, text="❓ 這是什麼？", command=lambda: self.open_help("web")).pack(side="left", padx=6)
+        self.web_hint = ttk.Label(bar, style="Links.TLabel", background="#F1F3F4", text=self._web_hint())
+        self.web_hint.pack(side="left", padx=8)
+        # 所有卡片中快到期的免費重設／限時優惠（有才顯示）
+        self.deadline_bar = ttk.Label(tab, style="Deadline.TLabel", padding=(12, 5), text="")
+        self._deadline_anchor = bar
+        # 卡片內容多寡不一：放在可捲動的區域，每張卡片保持完整高度
+        outer = ttk.Frame(tab, style="Bg.TFrame")
+        outer.pack(fill="both", expand=True)
+        canvas = tk.Canvas(outer, bg="#F1F3F4", highlightthickness=0)
+        sb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        grid = ttk.Frame(canvas, padding=(4, 0, 4, 0), style="Bg.TFrame")
+        win = canvas.create_window((0, 0), window=grid, anchor="nw")
+        grid.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win, width=e.width))
+
+        def wheel(event):
+            if canvas.yview() == (0.0, 1.0):
+                return  # 不需要捲動
+            step = -1 if getattr(event, "num", 0) == 4 or getattr(event, "delta", 0) > 0 else 1
+            canvas.yview_scroll(step * 2, "units")
+
+        def bind_wheel(_e):
+            canvas.bind_all("<MouseWheel>", wheel)
+            canvas.bind_all("<Button-4>", wheel)
+            canvas.bind_all("<Button-5>", wheel)
+
+        def unbind_wheel(_e):
+            for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                canvas.unbind_all(seq)
+
+        outer.bind("<Enter>", bind_wheel)
+        outer.bind("<Leave>", unbind_wheel)
+        self.web_canvas = canvas
+        cols = 4
+        for i, (key, site) in enumerate(web_reader.DEFAULT_SITES.items()):
+            card = ProviderCard(grid, key, lambda k: self.read_web([k]), self.font,
+                                name=site["name"], color=site["color"], refresh_text="讀取",
+                                # 按鈕由右往左排：清單順序和畫面相反（畫面：開啟、登入、讀取、詳細）
+                                extra_buttons=[("登入", lambda k=key: self.open_web_login(k)),
+                                               ("開啟", lambda k=key: self.open_web_home(k))],
+                                is_web=True)
+            card.grid(row=i // cols, column=i % cols, sticky="nsew", padx=6, pady=6)
+            card.footer.configure(text="ℹ 尚未讀取。")
+            self.web_cards[key] = card
+        for c in range(cols):
+            grid.columnconfigure(c, weight=1, uniform="web")
+        for r in range((len(web_reader.DEFAULT_SITES) + cols - 1) // cols):
+            grid.rowconfigure(r, minsize=250)  # 卡片最少的高度，內容多時會自動加高
+        return tab
+
+    def _web_mode(self) -> str:
+        return self.settings["web"].get("mode") or "extension"
+
+    def _web_hint(self) -> str:
+        if self._web_mode() == "extension":
+            return "用你平常的瀏覽器（沿用登入）讀取各家用量頁面。第一次請先按「🧩 安裝擴充功能」。只在按下按鈕時讀取。"
+        return "用專用瀏覽器讀取各家用量頁面。第一次請先按各卡片的「登入」。只在按下按鈕時讀取。"
+
+    def open_extension_setup(self) -> None:
+        ExtensionDialog(self, self.font, self.settings["web"].get("browser") or "chrome")
+
+    def _web_options(self) -> web_reader.BrowserOptions:
+        web = self.settings["web"]
+        return web_reader.BrowserOptions(channel=web.get("browser") or "chrome",
+                                         headless=bool(web.get("headless")))
+
+    def _web_site(self, key: str) -> tuple[str, str, str]:
+        site = web_reader.DEFAULT_SITES[key]
+        url = self.settings["web"]["sites"].get(key, {}).get("url") or site["url"]
+        return key, site["name"], url
+
+    def _ensure_web_consent(self) -> bool:
+        web = self.settings["web"]
+        if web.get("consent"):
+            return True
+        ok = messagebox.askyesno(
+            "網頁額度讀取— 使用前請確認",
+            "這個功能會打開你登入的 AI 網站用量頁面，並讀取頁面上的文字。\n\n"
+            "• 多數 AI 服務的使用條款禁止自動化存取網站，可能導致帳號被限制，風險由你自行承擔。\n"
+            "• 網站改版或機器人驗證可能讓讀取失敗；讀到的數字僅供參考。\n"
+            "• 程式不會看到或儲存你的密碼；讀到的頁面文字只留在本機。\n"
+            "• 只在你按下按鈕時讀取，不會自動定時執行。\n\n"
+            "確定要啟用嗎？",
+            parent=self)
+        if ok:
+            web["consent"] = True
+            config.save_settings(self.settings)
+        return ok
+
+    def _web_start(self) -> bool:
+        if self.web_busy:
+            messagebox.showinfo("網頁讀取", "上一個網頁操作還在進行中（若開著登入視窗，請先關閉它）。",
+                                parent=self)
+            return False
+        if not self._ensure_web_consent():
+            return False
+        self.web_busy = True
+        return True
+
+    def read_web(self, keys: list[str] | None) -> None:
+        sites_cfg = self.settings["web"]["sites"]
+        if keys is None:
+            keys = [k for k in web_reader.DEFAULT_SITES if sites_cfg.get(k, {}).get("enabled", True)]
+            for k in web_reader.DEFAULT_SITES:
+                if k not in keys:
+                    self.web_cards[k].set_disabled()
+        if not keys or not self._web_start():
+            return
+        for k in keys:
+            self.web_cards[k].set_loading()
+        sites = [self._web_site(k) for k in keys]
+        if self._web_mode() == "extension":
+            try:
+                self.bridge.start(sites, self.settings["web"].get("browser") or "chrome",
+                                  lambda k, r: self.results.put(("web", k, r)),
+                                  lambda msg: self.results.put(("web_done", None, msg)))
+            except Exception as exc:  # noqa: BLE001
+                self.results.put(("web_done", None, f"無法開始讀取：{describe_error(exc)}"))
+            self._update_statusbar()
+            return
+        opts = self._web_options()
+
+        def job():
+            err = ""
+            try:
+                web_reader.read_sites(sites, opts, lambda k, r: self.results.put(("web", k, r)))
+            except Exception as exc:  # noqa: BLE001
+                err = describe_error(exc)
+            self.results.put(("web_done", None, err))
+
+        self.web_executor.submit(job)
+        self._update_statusbar()
+
+    def open_web_home(self, key: str) -> None:
+        """「開啟」：用平常的 Chrome（設定裡選的瀏覽器）打開該服務的首頁。"""
+        site = web_reader.DEFAULT_SITES[key]
+        url = web_reader.HOME_URLS.get(key) or site["url"]
+        try:
+            ext_bridge.open_in_browser(url, self.settings["web"].get("browser") or "chrome")
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("無法開啟瀏覽器", describe_error(exc), parent=self)
+            return
+        self.statusbar.configure(text=f"已在瀏覽器開啟 {site['name']}：{url}")
+
+    def open_web_login(self, key: str) -> None:
+        _k, name, url = self._web_site(key)
+        if self._web_mode() == "extension":
+            try:
+                ext_bridge.open_in_browser(url, self.settings["web"].get("browser") or "chrome")
+            except Exception as exc:  # noqa: BLE001
+                messagebox.showerror("無法開啟瀏覽器", describe_error(exc), parent=self)
+                return
+            self.statusbar.configure(text=f"已在你平常的瀏覽器開啟 {name}：確認已登入後，回來按「讀取」。")
+            return
+        if not self._web_start():
+            return
+        opts = self._web_options()
+
+        def job():
+            err = ""
+            try:
+                web_reader.open_login_window(url, opts)
+            except Exception as exc:  # noqa: BLE001
+                err = f"無法開啟登入視窗：{describe_error(exc)}"
+            self.results.put(("web_done", None, err))
+
+        self.web_executor.submit(job)
+        self.statusbar.configure(
+            text=f"已開啟 {name} 的登入視窗：請在瀏覽器中登入，完成後關閉瀏覽器視窗，再按「讀取」。")
+
+    def _update_statusbar(self) -> None:
+        if getattr(self, "web_busy", False) and not self.pending:
+            if self._web_mode() == "extension":
+                self.statusbar.configure(text="網頁讀取中…（瀏覽器會在背景分頁開啟各家用量頁面，完成後自動關閉）")
+            else:
+                self.statusbar.configure(text="網頁操作進行中…（登入視窗開著時，請登入後關閉瀏覽器視窗）")
+        elif self.pending:
+            names = "、".join(BRAND[k][0] for k in self.pending)
+            self.statusbar.configure(text=f"查詢中：{names}")
+        else:
+            mins = self.settings.get("refresh_minutes", 0)
+            auto = f"API 額度每 {mins} 分鐘自動更新" if mins else "API 自動更新已關閉"
+            self.statusbar.configure(text=f"完成。{auto}。金鑰只會傳送到各家官方 API（api.deepseek.com、api.typesafe.ai）。")
+
+    # ---- 自動更新
+    def _refresh_label(self) -> str:
+        mins = self.settings.get("refresh_minutes", 0)
+        for label, m in REFRESH_CHOICES.items():
+            if m == mins:
+                return label
+        return "關閉"
+
+    def _on_refresh_choice(self, _event=None) -> None:
+        self.settings["refresh_minutes"] = REFRESH_CHOICES[self.refresh_var.get()]
+        config.save_settings(self.settings)
+        self._schedule_auto()
+        self._update_statusbar()
+
+    def _schedule_auto(self) -> None:
+        if self.auto_job:
+            self.after_cancel(self.auto_job)
+            self.auto_job = None
+        mins = self.settings.get("refresh_minutes", 0)
+        if mins:
+            self.auto_job = self.after(mins * 60_000, self._auto_tick)
+
+    def _auto_tick(self) -> None:
+        self.refresh_all()
+        self._schedule_auto()
+
+    # ---- 其他
+    def _build_links_menu(self) -> tk.Menu:
+        """「🌐 用量頁面」按鈕的下拉選單：每個服務一個子選單，點了用預設瀏覽器打開。"""
+        menu = tk.Menu(self, tearoff=False)
+        for name, _color, items, note in links.QUICK_LINKS:
+            sub = tk.Menu(menu, tearoff=False)
+            for label, url in items:
+                sub.add_command(label=label, command=lambda u=url: webbrowser.open(u))
+            sub.add_separator()
+            sub.add_command(label="ℹ " + note, state="disabled")
+            menu.add_cascade(label=name, menu=sub)
+        return menu
+
+    def _show_links_menu(self) -> None:
+        b = self.links_btn
+        try:
+            self.links_menu.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+        finally:
+            self.links_menu.grab_release()
+
+    def _ranks(self) -> list:
+        entries = [(k, site["name"], self.web_cards[k].result)
+                   for k, site in web_reader.DEFAULT_SITES.items() if k in self.web_cards]
+        return ranking.rank_all(entries)
+
+    def open_ranking(self) -> None:
+        RankingDialog(self, self._ranks(), self.font)
+
+    def _update_deadline_bar(self) -> None:
+        due = []
+        for key, card in self.web_cards.items():
+            res = getattr(card, "result", None)
+            if res is not None:
+                due += [(card.name, n, h) for n, h in web_reader.deadlines(res)]
+        due.sort(key=lambda x: x[2])
+        if not due:
+            self.deadline_bar.pack_forget()
+            return
+        parts = [f"{svc} {name}（{web_reader.fmt_left(h)}）" for svc, name, h in due[:5]]
+        more = f" 等 {len(due)} 項" if len(due) > 5 else ""
+        self.deadline_bar.configure(text="⏰ 快到期，記得用：" + "、".join(parts) + more)
+        self.deadline_bar.pack(fill="x", padx=10, pady=(0, 6), after=self._deadline_anchor)
+
+    def _update_ranking_hint(self) -> None:
+        """讀取後在工具列顯示前三名。"""
+        top = [r for r in self._ranks() if r.tier in ("推薦", "快重設", "可以用")][:3]
+        low = [r for r in self._ranks() if r.tier in ("省著用", "暫停")]
+        if not top and not low:
+            return
+        text = "🏆 建議先用：" + ("、".join(f"{r.name}（剩 {r.remaining_text}）" for r in top) or "—")
+        if low:
+            text += "　⚠ 省著用：" + "、".join(f"{r.name}（剩 {r.remaining_text}）" for r in low)
+        self.web_hint.configure(text=text)
+
+    def open_help(self, select: str | None = None) -> None:
+        HelpDialog(self, self.font, select=select, on_open_settings=self.open_settings)
+
+    def open_settings(self) -> None:
+        SettingsDialog(self, self.settings, on_save=self._after_settings_saved)
+
+    def _after_settings_saved(self) -> None:
+        self.web_hint.configure(text=self._web_hint())
+        self.refresh_var.set(self._refresh_label())
+        self._schedule_auto()
+        self.refresh_all()
+
+    def _on_close(self) -> None:
+        self.executor.shutdown(wait=False, cancel_futures=True)
+        self.web_executor.shutdown(wait=False, cancel_futures=True)
+        self.bridge.shutdown()
+        self.destroy()
+
+
+def main() -> None:
+    enable_hi_dpi()
+    app = App()
+    app.mainloop()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+
+# 不要上傳：金鑰、密碼、本機設定與瀏覽器資料
+.env
+.env.*
+*.key
+*.pem
+secrets*.json
+config.json
+settings.json
+browser-profile/
+*.zip

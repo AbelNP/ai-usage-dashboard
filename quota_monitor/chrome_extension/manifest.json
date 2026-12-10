@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "AI Usage Dashboard 連接器",
+  "version": "1.8.1",
+  "description": "讓「AI Usage Dashboard」用你平常瀏覽器的登入狀態讀取各家 AI 的用量頁面。只在你於程式中按下「讀取」時動作。",
+  "permissions": [
+    "scripting",
+    "debugger"
+  ],
+  "host_permissions": [
+    "https://claude.ai/*",
+    "https://chatgpt.com/*",
+    "https://grok.com/*",
+    "https://account.microsoft.com/*",
+    "https://www.perplexity.ai/*",
+    "https://higgsfield.ai/*",
+    "https://gemini.google.com/*",
+    "https://flow.google.com/*",
+    "https://labs.google/*",
+    "https://antigravity.google.com/*",
+    "https://chat.qwen.ai/*",
+    "https://kimi.ai/*",
+    "https://www.kimi.ai/*",
+    "https://kimi.com/*",
+    "https://www.kimi.com/*",
+    "https://notebook.google.com/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://127.0.0.1/aiqm/*"
+      ],
+      "js": [
+        "trigger.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

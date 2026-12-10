@@ -1,0 +1,90 @@
+"""「建議用哪家」排行的測試。"""
+import sys
+import unittest
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from quota_monitor import ranking  # noqa: E402
+from quota_monitor.providers.base import Metric, ProviderResult  # noqa: E402
+
+NOW = datetime(2026, 12, 10, 2, 0)  # 星期四
+
+
+def result(*metrics, plan=None):
+    r = ProviderResult("x", metrics=list(metrics))
+    if plan:
+        r.raw["plan"] = plan
+    return r
+
+
+class HoursTests(unittest.TestCase):
+    def test_formats(self):
+        h = ranking.hours_until
+        self.assertAlmostEqual(h("1 天 17 小時 後重設", NOW), 41)
+        self.assertAlmostEqual(h("3 小時 27 分鐘 後重設", NOW), 3.45)
+        self.assertAlmostEqual(h("5 天 4 小時 後完全恢復", NOW), 124)
+        self.assertAlmostEqual(h("下次重設 12/11（五）01:13", NOW), 23 + 13 / 60)
+        self.assertAlmostEqual(h("2026-12-11 02:00 後重置", NOW), 24)
+        self.assertAlmostEqual(h("重設時間：12月11日下午5:32", NOW), 39 + 32 / 60)
+        self.assertAlmostEqual(h("星期一上午9:00 重設", NOW), 4 * 24 + 7)
+        self.assertAlmostEqual(h("於 下午3:00 重設", NOW), 13)
+        self.assertAlmostEqual(h("2027-01-10 10:09 後重置", NOW), (datetime(2027, 1, 10, 10, 9) - NOW).total_seconds() / 3600)
+        self.assertIsNone(h("沒有時間", NOW))
+
+
+class RankTests(unittest.TestCase):
+    def test_order_and_advice(self):
+        grok = result(Metric("方案", "Grok Premium"),
+                      Metric("下次重設", "12/14（日）01:13", hint="還有 3 天 23 小時"),
+                      Metric("Premium（used）", "72%", 0.72, slices=[("Grok Bot", 42.0)]))
+        chatgpt = result(Metric("3 小時 27 分鐘 後重設", ""), Metric("5小時用量上限（已使用）", "4%", 0.04),
+                         Metric("1 天 17 小時 後重設", ""), Metric("每週上限（已使用）", "6%", 0.06))
+        soon = result(Metric("於 下午3:00 重設", ""), Metric("目前工作階段（已使用）", "59%", 0.59))
+        empty = result(Metric("每週（已使用）", "95%", 0.95))
+        free = result(Metric("方案", "免費方案"), plan="free")
+        flow = result(Metric("方案", "Google AI Pro"), Metric("剩餘點數", "1,050 點"), Metric("點數重設", "12/27 12:47"))
+        ranks = ranking.rank_all([("grok", "Grok", grok), ("chatgpt", "ChatGPT", chatgpt), ("claude", "Claude", soon),
+                                  ("x", "滿了", empty), ("qwen", "Qwen", free), ("flow", "Flow", flow),
+                                  ("none", "沒讀", None)], NOW)
+        order = [r.key for r in ranks]
+        self.assertEqual(order, ["chatgpt", "claude", "qwen", "flow", "grok", "x", "none"])
+        self.assertEqual(order[0], "chatgpt")            # 剩 94%
+        self.assertEqual(order[1], "claude")             # 剩 41%，但 13 小時後重設 → 加分
+        self.assertLess(order.index("qwen"), order.index("grok"))  # 免費方案 > 只剩 28%
+        self.assertEqual(order[-2:], ["x", "none"])      # 快用完、沒讀取
+        by = {r.key: r for r in ranks}
+        self.assertEqual(by["chatgpt"].basis, "每週上限")
+        self.assertAlmostEqual(by["chatgpt"].reset_hours, 41)
+        self.assertEqual(by["grok"].tier, "省著用")
+        self.assertIn("每天約 7%", by["grok"].advice)  # 28% / 4 天
+        self.assertIn("優先用", by["claude"].advice)
+        self.assertEqual(by["x"].tier, "暫停")
+        # 快重設時，只剩 28% 也要優先用掉；有額度的免費方案排在同樣額度的付費方案後面
+        soon_grok = result(Metric("下次重設", "12/11（五）01:13"), Metric("Premium（used）", "72%", 0.72))
+        qwen = result(Metric("方案", "免費方案"), Metric("每週額度（已使用）", "5%", 0.05), plan="free")
+        r2 = ranking.rank_all([("grok", "Grok", soon_grok), ("qwen", "Qwen", qwen), ("chatgpt", "ChatGPT", chatgpt)], NOW)
+        self.assertEqual([r.key for r in r2], ["chatgpt", "qwen", "grok"])
+        self.assertIn("優先用", r2[2].advice)
+        self.assertEqual(r2[2].tier, "快重設")
+        self.assertTrue(r2[1].advice.startswith("免費方案"))
+        self.assertEqual(by["flow"].tier, "點數制")
+        self.assertEqual(ranking.fmt_hours(41), "1 天 17 小時後")
+
+
+class FreeResetRankTests(unittest.TestCase):
+    def test_resets_soften_pause(self):
+        from quota_monitor import ranking
+        from quota_monitor.providers.base import Metric, ProviderResult
+        now = datetime(2026, 12, 10, 12, 0)
+        res = ProviderResult("ChatGPT", metrics=[Metric("每週上限（已使用）", "95%", 0.95)])
+        base = ranking.rank_one("chatgpt", "ChatGPT", res, now)
+        res.raw["free_resets"] = 2
+        r = ranking.rank_one("chatgpt", "ChatGPT", res, now)
+        self.assertIn("2 次免費重設", r.advice)
+        self.assertGreater(r.score, base.score)
+
+
+if __name__ == "__main__":
+    unittest.main()

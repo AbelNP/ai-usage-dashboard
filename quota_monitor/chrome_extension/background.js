@@ -1,0 +1,514 @@
+// AI Usage Dashboard 連接器：在你平常的瀏覽器（沿用登入狀態）中，
+// 於背景分頁打開各家用量頁面，取得頁面上看得到的文字，回傳給本機的 AI Usage Dashboard。
+// 只和 http://127.0.0.1 通訊，不會把任何資料送到網路上的其他地方。
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 點數只顯示在右上角頭像「帳戶選單」裡的網站：讀不到點數時，自動點開選單再讀一次
+const MENU_SITES = ["flow", "higgsfield"];
+// 用量藏在選單裡的網站：依序點按鈕打開用量視窗（只點選單項目，不會改設定）。
+// label：比對按鈕的 aria-label／title（取畫面右上角那個）；text：比對選單項目的文字（整段相符）
+// 頁面完整載入後才會出現的文字：還沒出現就繼續等（Claude 的「上限重設」「使用量額度」比用量條晚載入）
+const EXPECT_TEXT = {
+  claude: "上限重設|完整重設|使用量額度|limit resets?|full reset|extra usage|usage credits",
+  chatgpt: "用量上限重設|完整重置|usage limit reset|full reset",
+};
+// 已經打開用量視窗的判斷（看到這些字才算完成；不能只看「%」，首頁其他地方也可能有百分比）
+const CLICK_DONE = {
+  notebook: "用量與限制|用量和限制|usage (and|&) limits|目前\\s*AI\\s*用量|每週上限",
+};
+const CLICK_STEPS = {
+  notebook: [
+    { label: "設定|設置|settings", icon: "^(settings|⚙|⚙️)$" },
+    { text: "^(用量|usage)$" },
+  ],
+};
+// 滑鼠停在圖示上才會出現的資訊（例如 Higgsfield 右上角小禮物的 Special offers）：
+// 只模擬「滑鼠移到上面」，不會點擊，所以不會領取或開啟任何優惠。
+// label：比對按鈕的 aria-label／title；找不到時用頂端列最右邊、沒有文字的小圖示按鈕。wait：出現這段文字才算打開
+const HOVER_STEPS = {
+  higgsfield: { label: "gift|offer|reward|bonus|present|禮物|禮品|优惠|優惠|福利", wait: "special offers|特別優惠|特别优惠|限時優惠" },
+};
+const CREDIT_TEXT = /\d[\d,]*\s*(點|points?|credits?|left)|(點數|credits?)\s*[:：]?\s*\d/i;
+let running = false;
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || msg.type !== "aiqm-read") return;
+  const job = msg.job || {};
+  let origin = "";
+  try { origin = new URL(sender.url).origin; } catch (e) { /* ignore */ }
+  // 只接受「程式自己開的本機頁面」發出的工作，且回傳位址必須是同一個本機埠
+  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(job.base || "") || origin !== job.base ||
+      !Array.isArray(job.sites) || typeof job.token !== "string") {
+    sendResponse({ ok: false, error: "工作內容不正確" });
+    return;
+  }
+  if (running) {
+    sendResponse({ ok: false, busy: true });
+    return;
+  }
+  running = true;
+  runJob(job, sender.tab && sender.tab.id).finally(() => { running = false; });
+  sendResponse({ ok: true });
+});
+
+async function post(job, path, body) {
+  const r = await fetch(job.base + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(Object.assign({ token: job.token }, body)),
+  });
+  return r.ok;
+}
+
+async function runJob(job, triggerTabId) {
+  try {
+    await post(job, "/aiqm/hello", { version: chrome.runtime.getManifest().version });
+  } catch (e) {
+    return;
+  }
+  for (const site of job.sites) {
+    let res;
+    try {
+      res = await readSite(site);
+    } catch (e) {
+      res = { key: site.key, url: site.url, error: String((e && e.message) || e) };
+    }
+    try { await post(job, "/aiqm/result", res); } catch (e) { /* 程式可能已關閉 */ }
+  }
+  try { await post(job, "/aiqm/done", {}); } catch (e) { /* ignore */ }
+  if (triggerTabId !== undefined) chrome.tabs.remove(triggerTabId).catch(() => {});
+}
+
+async function waitLoaded(tabId, timeoutMs) {
+  const end = Date.now() + timeoutMs;
+  await sleep(800);
+  while (Date.now() < end) {
+    let tab;
+    try { tab = await chrome.tabs.get(tabId); } catch (e) { return false; }
+    if (tab.status === "complete") return true;
+    await sleep(500);
+  }
+  return false;
+}
+
+function grab(tabId, allFrames = false) {
+  return chrome.scripting.executeScript({
+    target: { tabId, allFrames },
+    func: () => ({
+      text: document.body ? document.body.innerText : "",
+      url: location.href,
+      title: document.title,
+    }),
+  }).then((rs) => {
+    const top = rs.find((r) => r.frameId === 0) || rs[0];
+    if (!allFrames || rs.length < 2) return top.result;
+    // 介面放在 iframe 裡的網站：把每一層框架的文字接起來（主頁面在前）
+    const texts = [top, ...rs.filter((r) => r !== top)].map((r) => (r.result && r.result.text) || "").filter(Boolean);
+    return { ...top.result, text: texts.join("\n") };
+  });
+}
+
+// 在頁面中找右上角的頭像／帳戶按鈕並點一下（只點按鈕，不會送出任何表單）
+function openAccountMenu(tabId) {
+  return chrome.scripting.executeScript({
+    target: { tabId },
+    func: () => {
+      const words = /(google\s*帳戶|google account|account|帳戶|账号|帳號|profile|個人資料|個人檔案|avatar|user menu|使用者選單)/i;
+      let best = null;
+      let bestScore = 0;
+      for (const el of document.querySelectorAll("button, [role='button'], a, [aria-haspopup]")) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 16 || r.height < 16 || r.width > 160 || r.height > 120 || r.top > 220) continue;
+        const label = (el.getAttribute("aria-label") || "") + " " + (el.getAttribute("title") || "");
+        const img = el.querySelector("img");
+        let score = 0;
+        if (words.test(label)) score += 2;
+        if (img && /googleusercontent|avatar|profile|gravatar/i.test((img.src || "") + " " + (img.alt || ""))) score += 2;
+        if (score === 0) continue;
+        score += r.left / 100000; // 同分時選最右邊的
+        if (score > bestScore) { bestScore = score; best = el; }
+      }
+      if (!best) return false;
+      best.click();
+      return true;
+    },
+  }).then((rs) => rs[0].result).catch(() => false);
+}
+
+async function clickStep(tabId, step, dry = false) {
+  // 先找主頁面；找不到再到每一層 iframe 裡找（有些網站把介面放在內嵌框架裡）
+  // 回傳 { ok, desc, x, y, frameId }；x、y 是按鈕中心點（框架內的畫面座標）
+  let miss = "";
+  for (const allFrames of [false, true]) {
+    let rs = [];
+    try {
+      rs = await chrome.scripting.executeScript({ target: { tabId, allFrames }, args: [step.label || "", step.text || "", step.icon || "", dry], func: clickInPage });
+    } catch (e) { miss = "無法執行：" + ((e && e.message) || e); continue; }
+    const hit = rs.find((r) => r.result && !String(r.result).startsWith("MISS:"));
+    if (hit) {
+      const m = String(hit.result).match(/^(.*)@@(-?[\d.]+),(-?[\d.]+)$/s);
+      return { ok: true, desc: m ? m[1] : String(hit.result), x: m ? +m[2] : 0, y: m ? +m[3] : 0, hasXY: !!m };
+    }
+    miss = rs.map((r) => r.result || "").filter(Boolean).join(" / ") || miss;
+  }
+  return { ok: false, desc: (miss || "MISS:").replace(/^MISS:/, "") };
+}
+
+// 真正的滑鼠點擊：有些網站（例如 Google 的元件）不理會程式產生的點擊，
+// 改用 Chrome 偵錯介面送出和真人一樣的點擊。偵錯期間 Chrome 上方會短暫出現提示列，點完立刻結束。
+async function trustedClick(tabId, x, y) {
+  const target = { tabId };
+  try {
+    await chrome.debugger.attach(target, "1.3");
+  } catch (e) {
+    return "無法使用真實點擊：" + ((e && e.message) || e);
+  }
+  try {
+    const send = (type, extra = {}) => chrome.debugger.sendCommand(target, "Input.dispatchMouseEvent",
+      { type, x, y, button: "left", clickCount: 1, pointerType: "mouse", ...extra });
+    await send("mouseMoved", { button: "none", clickCount: 0 });
+    await sleep(120);
+    await send("mousePressed");
+    await sleep(60);
+    await send("mouseReleased");
+    return "";
+  } catch (e) {
+    return "真實點擊失敗：" + ((e && e.message) || e);
+  } finally {
+    try { await chrome.debugger.detach(target); } catch (e) { /* ignore */ }
+  }
+}
+
+// 在頁面（或 iframe）裡找按鈕並點一下；找到回傳「<標籤> 名稱」，找不到回傳「MISS:…」
+function clickInPage(labelSrc, textSrc, iconSrc, dry) {
+      const labelRe = labelSrc ? new RegExp(labelSrc, "i") : null;
+      const textRe = textSrc ? new RegExp(textSrc, "i") : null;
+      const iconRe = iconSrc ? new RegExp(iconSrc, "i") : null;
+      const account = /(google\s*帳戶|google account|account|帳戶|账号|帳號|profile|個人資料|avatar)/i;
+      const visible = (el) => {
+        const r = el.getBoundingClientRect();
+        return r.width >= 4 && r.height >= 4 ? r : null;
+      };
+      // 模擬真的滑鼠點一下（有些選單只聽 pointerdown／mousedown）
+      const press = (el) => {
+        const r = el.getBoundingClientRect();
+        const o = { bubbles: true, cancelable: true, composed: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0 };
+        try { el.dispatchEvent(new PointerEvent("pointerdown", { ...o, pointerType: "mouse", isPrimary: true })); } catch (e) { /* ignore */ }
+        el.dispatchEvent(new MouseEvent("mousedown", o));
+        try { el.dispatchEvent(new PointerEvent("pointerup", { ...o, pointerType: "mouse", isPrimary: true })); } catch (e) { /* ignore */ }
+        el.dispatchEvent(new MouseEvent("mouseup", o));
+        el.click();
+      };
+      // 也搜尋 Shadow DOM 裡面的元素（Google 新版網頁常把按鈕放在 web component 裡）
+      const deepAll = (sel) => {
+        const out = [];
+        const walk = (root) => {
+          out.push(...root.querySelectorAll(sel));
+          for (const el of root.querySelectorAll("*")) if (el.shadowRoot) walk(el.shadowRoot);
+        };
+        walk(document);
+        return out;
+      };
+      const textOf = (el) => (el.innerText || el.textContent || "").trim();
+      const clickable = "button, [role='button'], [role='menuitem'], [role='menuitemradio'], [role='option'], a, li, [aria-label], [tabindex]";
+      let best = null;
+      let bestScore = -Infinity;
+      if (labelRe) {
+        // 1) aria-label／title 含「設定」的按鈕，取右上角那個
+        for (const el of deepAll(clickable)) {
+          const r = visible(el);
+          if (!r || r.top > 250) continue;
+          const parts = [el.getAttribute("aria-label") || "", el.getAttribute("title") || "",
+                         el.getAttribute("data-tooltip") || "", el.getAttribute("mattooltip") || ""];
+          if (!parts.some((x) => x && labelRe.test(x.trim()))) continue;
+          const score = r.left - r.top;
+          if (score > bestScore) { bestScore = score; best = el; }
+        }
+        // 2) 找不到時：圖示文字是 settings（Material 圖示）或齒輪符號的小按鈕
+        if (!best && iconRe) {
+          for (const el of deepAll(clickable)) {
+            const r = visible(el);
+            if (!r || r.top > 250 || r.width > 80 || r.height > 80) continue;
+            const t = textOf(el);
+            if (!iconRe.test(t)) continue;
+            const score = r.left - r.top;
+            if (score > bestScore) { bestScore = score; best = el; }
+          }
+        }
+        // 3) 再找不到：頂端列最右邊、不是頭像的小圖示按鈕
+        if (!best && iconRe) {
+          for (const el of deepAll("button, [role='button']")) {
+            const r = visible(el);
+            if (!r || r.top > 160 || r.width > 64 || r.height > 64 || r.left < window.innerWidth * 0.6) continue;
+            const label = (el.getAttribute("aria-label") || "") + " " + (el.getAttribute("title") || "");
+            if (account.test(label) || el.querySelector("img")) continue;
+            const score = r.left;
+            if (score > bestScore) { bestScore = score; best = el; }
+          }
+        }
+      } else if (textRe) {
+        // 選單項目常常是「圖示文字＋用量」，所以逐行比對，取最小（最內層）的元素
+        for (const el of deepAll("*")) {
+          if (el.children.length > 6) continue;
+          const r = visible(el);
+          if (!r) continue;
+          const lines = textOf(el).split("\n").map((x) => x.trim()).filter(Boolean);
+          if (!lines.length || lines.length > 3 || !lines.some((x) => textRe.test(x))) continue;
+          const score = -(r.width * r.height);
+          if (score > bestScore) { bestScore = score; best = el; }
+        }
+        // 點它所在的選單項目（沒有的話就點它本身）
+        if (best) best = best.closest("[role='menuitem'], [role='menuitemradio'], [role='option'], button, a, li, [role='button']") || best;
+      }
+      // 外殼元件（例如 Google 的 <extendable-button>）真正會回應點擊的按鈕藏在它的 Shadow DOM 裡：
+      // 往裡面找最內層的按鈕來點，只點一次（點兩次選單會開了又關）
+      const innermost = (el) => {
+        const r = el.getBoundingClientRect();
+        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        // 屬於 el 底下（含 Shadow DOM 與一般子元素）的元素才算
+        const inside = (t) => {
+          for (let n = t; n; n = n.parentNode || n.host) if (n === el) return true;
+          return false;
+        };
+        // 1) 齒輪中心點上最內層的元素（例如圖示 <span>settings</span>）：點它，事件會往上傳到真正的按鈕
+        let t = null;
+        try {
+          const root = el.getRootNode && el.getRootNode().elementFromPoint ? el.getRootNode() : document;
+          t = root.elementFromPoint(cx, cy);
+          for (let depth = 0; depth < 8 && t && t.shadowRoot; depth++) {
+            const inner = t.shadowRoot.elementFromPoint(cx, cy);
+            if (!inner || inner === t) break;
+            t = inner;
+          }
+        } catch (e) { t = null; }
+        if (t && t !== el && inside(t)) return t;
+        // 2) 一般子元素裡的按鈕（<extendable-button><button>…</button></extendable-button>）
+        const sel = "button, [role='button'], a[href], [tabindex]";
+        const light = el.querySelector(sel);
+        if (light) return light;
+        // 3) Shadow DOM 裡的按鈕
+        let cur = el;
+        for (let depth = 0; depth < 6 && cur && cur.shadowRoot; depth++) {
+          const inner = cur.shadowRoot.querySelector(sel) || cur.shadowRoot.querySelector("slot") && cur.querySelector(sel);
+          if (!inner) break;
+          cur = inner;
+        }
+        return cur;
+      };
+      if (!best) {
+        // 找不到：列出畫面上方實際有哪些按鈕（或選單項目），方便對照真實網頁修正
+        const seen = [];
+        const pool = labelRe ? deepAll("button, [role='button'], a, [aria-label]") : deepAll("[role='menuitem'], [role='option'], li, button");
+        for (const el of pool) {
+          const r = visible(el);
+          if (!r || (labelRe && r.top > 250)) continue;
+          const d = (el.getAttribute("aria-label") || el.getAttribute("title") || textOf(el).split("\n").join(" ")).slice(0, 16);
+          if (d && !seen.includes(d)) seen.push(d);
+          if (seen.length >= 10) break;
+        }
+        return "MISS:" + (location.hostname || "") + "［" + seen.join("｜") + "］";
+      }
+      const target = innermost(best);
+      const tr = target.getBoundingClientRect();
+      if (!dry) press(target);
+      // 換算成整個分頁的座標：在 iframe 裡時加上每一層 iframe 的位置（同網域才算得出來）
+      let ox = 0, oy = 0, topOk = true;
+      try {
+        for (let w = window; w !== w.top; w = w.parent) {
+          const fe = w.frameElement;
+          if (!fe) { topOk = false; break; }
+          const fr = fe.getBoundingClientRect();
+          ox += fr.left + fe.clientLeft; oy += fr.top + fe.clientTop;
+        }
+      } catch (e) { topOk = false; }
+      const at = topOk ? "@@" + Math.round(ox + tr.left + tr.width / 2) + "," + Math.round(oy + tr.top + tr.height / 2) : "";
+      const desc = best.getAttribute("aria-label") || best.getAttribute("title") || textOf(best).split("\n").join(" ").slice(0, 20);
+      const tdesc = target !== best ? " → " + target.tagName.toLowerCase() + (target.textContent ? "「" + target.textContent.trim().slice(0, 12) + "」" : "") : "";
+      return "<" + best.tagName.toLowerCase() + tdesc + "> " + desc + at;
+}
+
+function hoverStep(tabId, step) {
+  return chrome.scripting.executeScript({
+    target: { tabId },
+    args: [step.label || ""],
+    func: (labelSrc) => {
+      const labelRe = new RegExp(labelSrc, "i");
+      const account = /(account|帳戶|账号|帳號|profile|個人資料|avatar|upgrade|升級|search|搜尋)/i;
+      let best = null;
+      let bestScore = -Infinity;
+      const all = document.querySelectorAll("button, [role='button'], a, [aria-haspopup], [data-state]");
+      for (const el of all) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 12 || r.height < 12 || r.width > 80 || r.height > 80 || r.top > 140) continue;
+        const label = [el.getAttribute("aria-label"), el.getAttribute("title"), el.getAttribute("data-tooltip"),
+                       el.getAttribute("data-testid"), el.className && String(el.className)].filter(Boolean).join(" ");
+        if (labelRe.test(label)) {
+          const score = 100000 + r.left;
+          if (score > bestScore) { bestScore = score; best = el; }
+        }
+      }
+      if (!best) {
+        // 頂端列最右邊、沒有文字、不是頭像的小圖示按鈕
+        for (const el of all) {
+          const r = el.getBoundingClientRect();
+          if (r.width < 12 || r.height < 12 || r.width > 64 || r.height > 64 || r.top > 120) continue;
+          if (r.left < window.innerWidth * 0.6) continue;
+          if ((el.innerText || "").trim() || el.querySelector("img")) continue;
+          const label = (el.getAttribute("aria-label") || "") + " " + (el.getAttribute("title") || "");
+          if (account.test(label)) continue;
+          if (r.left > bestScore) { bestScore = r.left; best = el; }
+        }
+      }
+      if (!best) return false;
+      const r = best.getBoundingClientRect();
+      const o = { bubbles: true, cancelable: true, composed: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+      const targets = [best, best.firstElementChild].filter(Boolean);
+      for (const t of targets) {
+        for (const type of ["pointerover", "pointerenter", "pointermove"]) {
+          try { t.dispatchEvent(new PointerEvent(type, { ...o, bubbles: type !== "pointerenter", pointerType: "mouse", isPrimary: true })); } catch (e) { /* ignore */ }
+        }
+        for (const type of ["mouseover", "mouseenter", "mousemove"]) {
+          t.dispatchEvent(new MouseEvent(type, { ...o, bubbles: type !== "mouseenter" }));
+        }
+      }
+      try { best.focus({ preventScroll: true }); } catch (e) { /* 有些選單是用焦點打開 */ }
+      return true;
+    },
+  }).then((rs) => rs[0].result).catch(() => false);
+}
+
+async function readSite(site) {
+  if (!/^https:\/\//.test(site.url || "") && !/^http:\/\/127\.0\.0\.1[:/]/.test(site.url || "")) {
+    return { key: site.key, url: site.url, error: "網址必須以 https:// 開頭" };
+  }
+  const tab = await chrome.tabs.create({ url: site.url, active: false });
+  try {
+    await waitLoaded(tab.id, 45000);
+    await sleep(3000); // 讓網頁前端把數字畫出來
+    // 網頁常常一段一段載入（例如 Claude 先出現目前工作階段，每週上限和用量分配稍後才出現），
+    // 所以要等到「有數字」而且文字連續幾次都沒有再變，才算顯示完成；最多再等 30 秒。
+    let page = null;
+    let lastErr = "";
+    let prevText = null;
+    let stable = 0;
+    const end = Date.now() + 30000;
+    const expectUntil = Date.now() + 12000;
+    while (Date.now() < end) {
+      try {
+        page = await grab(tab.id);
+        lastErr = "";
+      } catch (e) {
+        page = null;
+        lastErr = String((e && e.message) || e);
+      }
+      let ready = page && (/\d\s*%/.test(page.text) || MENU_SITES.includes(site.key) || site.key in CLICK_STEPS);
+      // 有些區塊比用量條晚出現（例如 Claude 的「上限重設」）：還沒看到就多等一下（最多約 12 秒）
+      if (ready && EXPECT_TEXT[site.key] && !new RegExp(EXPECT_TEXT[site.key], "i").test(page.text) &&
+          Date.now() < expectUntil) ready = false;
+      if (page && page.text === prevText) {
+        stable += 1;
+        // 有數字：連續 3 次（約 3 秒）都一樣就讀；沒有數字（免費方案、登入頁）：多等一下，連續 5 次都一樣才放棄
+        if (stable >= (ready ? 2 : 4)) break;
+      } else {
+        stable = 0;
+      }
+      prevText = page ? page.text : null;
+      await sleep(1500);
+    }
+    const clickLog = [];
+    const doneRe = new RegExp(CLICK_DONE[site.key] || "\\d\\s*%", "i");
+    if (page && CLICK_STEPS[site.key] && !doneRe.test(page.text)) {
+      let ok = true;
+      const steps = CLICK_STEPS[site.key];
+      const opened = async (i) => {
+        // 這一步點完有沒有效：下一步的按鈕出現了，或（最後一步）用量視窗出現了
+        if (i + 1 < steps.length) return (await clickStep(tab.id, steps[i + 1], true)).ok;
+        for (let k = 0; k < 3; k++) {
+          try {
+            const p = await grab(tab.id, true);
+            if (p && doneRe.test(p.text)) return true;
+          } catch (e) { /* ignore */ }
+          await sleep(1000);
+        }
+        return false;
+      };
+      for (let i = 0; i < steps.length; i++) {
+        const step = steps[i];
+        const name = step.label ? "齒輪" : "「" + step.text.replace(/[\^$()]/g, "").split("|")[0] + "」";
+        ok = false;
+        // 選單可能有開啟動畫，找不到就等一下再試（最多 4 次）
+        let r = { ok: false, desc: "" };
+        for (let k = 0; k < 4 && !r.ok; k++) {
+          r = await clickStep(tab.id, step);
+          await sleep(1500);
+        }
+        if (!r.ok) {
+          clickLog.push(name + "：找不到（畫面上有：" + r.desc + "）");
+          break;
+        }
+        let how = "已點 " + r.desc;
+        if (!(await opened(i))) {
+          if (r.hasXY) {
+            const err = await trustedClick(tab.id, r.x, r.y);
+            how += err ? "；" + err : "；沒反應，改用真實點擊";
+            await sleep(1500);
+          } else {
+            how += "；沒反應（在其他網域的 iframe 裡，無法改用真實點擊）";
+          }
+        }
+        clickLog.push(name + "：" + how);
+        ok = true;
+      }
+      if (ok) {
+        // 等用量視窗出現百分比，最多 12 秒
+        const until = Date.now() + 12000;
+        while (Date.now() < until) {
+          try {
+            const again = await grab(tab.id, true);
+            if (again) page = again;
+          } catch (e) { /* 保留原本讀到的 */ }
+          if (page && doneRe.test(page.text) && /\d\s*%/.test(page.text)) break;
+          await sleep(1500);
+        }
+      }
+    }
+    if (page && MENU_SITES.includes(site.key) && !CREDIT_TEXT.test(page.text)) {
+      if (await openAccountMenu(tab.id)) {
+        await sleep(2500);
+        try {
+          const again = await grab(tab.id);
+          if (again) page = { ...again, text: again.text + "\n" + page.text };
+        } catch (e) { /* 保留原本讀到的 */ }
+      }
+    }
+    let extra = "";
+    const hover = HOVER_STEPS[site.key];
+    if (page && hover) {
+      const waitRe = new RegExp(hover.wait, "i");
+      for (let i = 0; i < 3 && !extra; i++) {
+        if (!(await hoverStep(tab.id, hover))) break;
+        // 有些選單停留一下才出現，最多等 6 秒
+        const until = Date.now() + 6000;
+        while (Date.now() < until) {
+          await sleep(1000);
+          try {
+            const again = await grab(tab.id);
+            if (again && waitRe.test(again.text)) { extra = again.text; break; }
+          } catch (e) { break; }
+        }
+      }
+    }
+    if (!page) {
+      // 通常是被導向到擴充功能不能讀的網域（例如登入頁）
+      return { key: site.key, url: site.url, offsite: true, error: lastErr };
+    }
+    return {
+      key: site.key, url: site.url, final_url: page.url, title: page.title,
+      text: (page.text || "").slice(0, 200000),
+      extra_text: extra.slice(0, 50000),
+      click_log: clickLog.length ? "v" + chrome.runtime.getManifest().version + " " + clickLog.join("；") : "",
+    };
+  } finally {
+    chrome.tabs.remove(tab.id).catch(() => {});
+  }
+}

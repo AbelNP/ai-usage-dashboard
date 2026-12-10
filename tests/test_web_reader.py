@@ -1,0 +1,552 @@
+"""網頁讀取測試：文字解析的單元測試，以及（有安裝 Playwright 時）用本機假網頁跑真的瀏覽器。"""
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from quota_monitor import web_reader  # noqa: E402
+
+CLAUDE_LIKE = """
+Settings
+Usage
+Plan usage limits
+Current session
+Resets in 3 hr 12 min
+45% used
+Weekly limits
+All models
+Resets Mon 9:00 AM
+12% used
+Last updated: less than a minute ago
+"""
+
+HTML_USAGE = "<html><body><nav>Home Settings</nav><main>" + "".join(
+    f"<div>{ln}</div>" for ln in CLAUDE_LIKE.strip().splitlines()) + \
+    "<script>document.querySelector('main').insertAdjacentHTML('beforeend','<div>Extra credits: 3 remaining</div>');" \
+    "setTimeout(() => document.querySelector('main').insertAdjacentHTML('beforeend'," \
+    "'<h3>上限重設</h3><div>完整重設 <span>ⓘ</span></div><div>於 12月11日 上午6:00 [GMT+8] 到期</div>" \
+    "<button>免費重設</button>'), 7000);</script>" \
+    "</main></body></html>"
+HTML_LOGIN = "<html><body><h1>Log in</h1><button>Continue with Google</button></body></html>"
+
+
+# 點數只在頭像選單裡（點了才出現），模擬 Google Flow
+HTML_FLOW = """<html><body><header><span>Google Flow</span>
+<button aria-label="Google 帳戶：Alex" style="position:absolute;top:10px;right:10px;width:32px;height:32px"
+ onclick="document.getElementById('m').innerHTML='PRO<br>1,050 點 Google Flow 點數<br>重設時間：12月27日中午12:47'">a</button>
+</header><main><h1>Meet the new image editor</h1></main><div id="m"></div></body></html>"""
+
+
+# 分段載入：第一個百分比先出現，每週上限 4 秒後才出現（模擬 Claude 用量頁）
+HTML_SLOW = """<html><body><div>目前工作階段</div><div>已使用 59%</div><div id="w"></div>
+<script>setTimeout(function(){document.getElementById('w').innerText='本週\\n已使用 25%';}, 4000);</script>
+</body></html>"""
+
+
+# 用量在「⚙ 設定 → 用量」的視窗裡（模擬 Gemini Notebook）
+HTML_NOTEBOOK_APP = """<html><body><header style="height:60px">Gemini Notebook 全部 探索 集合
+<button style="position:absolute;top:10px;right:140px;width:32px;height:32px"><span>grid_view</span></button>
+<button style="position:absolute;top:10px;right:100px;width:32px;height:32px"><span>view_list</span></button>
+<extendable-button aria-label="設定" style="position:absolute;top:10px;right:60px;width:32px;height:32px;display:block"><button
+ id="gear" style="width:32px;height:32px"><span class="material-symbols">settings</span></button></extendable-button>
+<a aria-label="Google 帳戶：F" style="position:absolute;top:10px;right:10px;width:32px;height:32px">F</a></header>
+<main><h1>歡迎使用 Gemini Notebook</h1><div>心理學、行為、親職教育</div><div>閱讀進度 80%</div></main>
+<script>customElements.define('extendable-button', class extends HTMLElement { constructor() { super();
+ this.attachShadow({mode: 'open'}).innerHTML = '<slot></slot>'; }});
+document.getElementById('gear').addEventListener('click', (e) => { e.stopPropagation();
+  if (!e.isTrusted) return;  // 跟 Google 一樣：只接受真正的滑鼠點擊
+  const m = document.getElementById('menu'); m.style.display = m.style.display === 'block' ? 'none' : 'block'; });</script>
+<div id="menu" role="menu" style="display:none">
+<div role="menuitem"><span>notifications</span><span>通知</span></div>
+<div role="menuitem" onclick="if (event.isTrusted) document.getElementById('dlg').style.display='block'"><span>data_usage</span><span>用量</span></div>
+<div role="menuitem"><span>edit</span><span>管理訂閱</span></div></div>
+<div id="dlg" style="display:none"><h2>Gemini Notebook AI 用量與限制</h2>
+<div>Gemini Notebook 目前 AI 用量</div><div>已使用 3%</div><div>重設時間為 上午11:37</div>
+<div>每週上限</div><div>已使用 12%</div><div>重設時間為 12月15日 下午1:37</div>
+<div>升級至 AI Ultra：享有 AI Pro 方案 5 倍的使用額度</div><button>升級</button></div>
+</body></html>"""
+# 真實網頁可能把整個介面放在 iframe 裡：外層只有一個框架
+HTML_NOTEBOOK = """<html><body style="margin:0"><iframe src="/notebook-app"
+ style="border:0;width:100vw;height:100vh"></iframe></body></html>"""
+
+HTML_HIGGS = """<html><body><header style="height:60px">Image Video Audio Arena More
+<button style="position:absolute;top:10px;right:60px;width:110px;height:32px">Upgrade</button>
+<button id="gift" style="position:absolute;top:10px;right:10px;width:32px;height:32px"><svg width="20" height="20"></svg></button>
+</header><main><h2>Plus Plan</h2><div>Credits</div><div>740 left</div></main>
+<div id="pop" style="display:none"><div>Special offers</div>
+<div><b>Higgsfield Isekai</b> 3 days</div><div>2 Free Generations</div><button>Get</button>
+<div>Higgsfield Genjutsu</div><div>2 free generations</div><button>Try</button>
+<div>Other</div><div>Higgsfield MCP &amp; CLI</div><div>Generate content with agents</div><button>Try</button>
+<div>50 bonus credits</div><div>Connect &amp; verify in Discord</div><button>Connect</button></div>
+<script>document.getElementById('gift').addEventListener('mouseenter',
+ () => setTimeout(() => { document.getElementById('pop').style.display = 'block'; }, 300));
+document.getElementById('gift').addEventListener('click', () => { document.body.innerHTML = 'CLICKED'; });</script>
+</body></html>"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        if self.path == "/usage":
+            body, status, extra = HTML_USAGE, 200, {}
+        elif self.path == "/protected":
+            body, status, extra = "", 302, {"Location": "/login?next=/protected"}
+        elif self.path == "/notebook":
+            body, status, extra = HTML_NOTEBOOK, 200, {}
+        elif self.path == "/notebook-app":
+            body, status, extra = HTML_NOTEBOOK_APP, 200, {}
+        elif self.path == "/higgs":
+            body, status, extra = HTML_HIGGS, 200, {}
+        elif self.path == "/slow":
+            body, status, extra = HTML_SLOW, 200, {}
+        elif self.path == "/flow":
+            body, status, extra = HTML_FLOW, 200, {}
+        elif self.path.startswith("/login"):
+            body, status, extra = HTML_LOGIN, 200, {}
+        else:
+            body, status, extra = "<html><body>empty</body></html>", 200, {}
+        data = body.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        for k, v in extra.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+
+CHATGPT_LIKE = """
+使用情況
+追蹤你的使用量並檢視使用上限
+你的方案
+ChatGPT Plus
+$690/月
+方案限制
+Codex、「工作」、工作區代理程式和 ChatGPT for Excel 共用此用量。不包含「對話」模式中的對話。如需增加用量，請升級你的方案
+5 小時用量上限
+3 小時 27 分鐘 後重設
+剩餘 96%
+每週上限
+1 天 17 小時 後重設
+剩餘 94%
+用量上限重設
+使用一次重置，即可恢復你的 5 小時或每週用量額度，或同時恢復兩者
+可用 2
+完整重置（每週 + 5 小時）
+到期時間：12月13日 上午6:08 [GMT+8]
+完整重置（每週 + 5 小時）
+到期時間：12月26日 下午12:28 [GMT+8]
+"""
+
+
+class ExtractTests(unittest.TestCase):
+    def test_extract_gemini_like(self):
+        text = ("用量限制\nPRO\n方案限制決定了你在一段時間內可使用的 Gemini 額度。進階模型和功能可能需要更高的用量。瞭解詳情\n"
+                "剛才更新\n目前用量\n已使用 0%\n重設時間：下午4:32\n每週上限\n重設時間：12月11日下午5:32\n已使用 2%\n"
+                "訂閱 AI Ultra 即享 5 倍用量\n每月 $3,300\n升級\n用量設定\n額外用量\n關閉")
+        ms = web_reader.extract_metrics(text)
+        pct = {m.label: m.value for m in ms if m.value}
+        self.assertEqual(pct, {"目前用量（已使用）": "0%", "每週上限（已使用）": "2%"})
+        self.assertFalse(any("Ultra" in m.label for m in ms))  # 升級廣告不列入
+        self.assertIn("重設時間：12月11日下午5:32", [m.label for m in ms])
+
+    def test_extract_left(self):
+        ms = web_reader.extract_metrics("user2026\nPlus Plan\nAdd members\nCredits\n740 left\nTop-up credits\nGet")
+        self.assertIn(("Credits（剩餘）", "740"), [(m.label, m.value) for m in ms])
+
+    def test_free_plan_detected(self):
+        for text in ("perplexity\n免費方案 · 升級\n首頁\n探索",
+                     "Account\nFree\nUpgrade\nSettings",
+                     "Settings\nCurrent plan: Free\nPreferences"):
+            res = web_reader.result_from_text("X", "https://x/", "https://x/settings", text)
+            self.assertEqual(res.raw.get("plan"), "free", text)
+            self.assertEqual([(m.label, m.value) for m in res.metrics], [("方案", "免費方案")])
+
+    def test_copilot_free(self):
+        text = ("Microsoft 帳戶\nChen Alex\n檢視我的權益\n帳戶\n訂用帳戶\n訂閱\n您的首月為免費\n"
+                "在單一便利的訂閱中，在線上或離線存取生產力應用程式、安全雲端儲存空間、進階安全性等。\n免費試用\n深入了解\n"
+                "有預付產品金鑰嗎? 開始您的訂閱\nMicrosoft 儲存空間\n包含 Microsoft 帳戶中的檔案、相片、附件等其他內容\n"
+                "總計已使用\n< 0.1GB / 5 GB\n取得更多儲存空間\n已使用 < 1%\nOneDrive\nOutlook (Attachments)")
+        res = web_reader.result_from_text("Copilot", "https://account.microsoft.com/services",
+                                          "https://account.microsoft.com/services", text)
+        self.assertEqual(res.raw.get("plan"), "free")
+        self.assertEqual([(m.label, m.value) for m in res.metrics], [("方案", "免費方案")])
+
+    def test_copilot_free_with_other_numbers(self):
+        # 頁面下方還有其他數字（例如 Rewards 點數）、頁首有「登入」字樣，仍要判斷為免費方案
+        text = ("Microsoft 帳戶\n使用其他帳戶登入\n訂閱\n您的首月為免費\n免費試用\n深入了解\n"
+                "Microsoft Rewards\n可用點數 1,234 點\nMicrosoft 儲存空間\n已使用 < 1%")
+        res = web_reader.result_from_text("Copilot", "https://account.microsoft.com/services",
+                                          "https://account.microsoft.com/services", text)
+        self.assertEqual(res.errors, [])
+        self.assertEqual(res.raw.get("plan"), "free")
+        self.assertEqual((res.metrics[0].label, res.metrics[0].value), ("方案", "免費方案"))
+        self.assertFalse(any("儲存" in m.label for m in res.metrics))
+
+    def test_free_plan_not_misdetected(self):
+        for text in ("Offers\n2 Free Generations\nGet", "Pricing\nFree\n$0\nPro\n$20",
+                     "Plus Plan\nCredits\n740 left"):
+            res = web_reader.result_from_text("X", "https://x/", "https://x/settings", text)
+            self.assertNotEqual(res.raw.get("plan"), "free", text)
+
+    def test_extract_credits(self):
+        ms = web_reader.extract_metrics("Subscription\nCreator plan\nCredits\n1,250 credits\nAuto-Refill\nCredits: 300\nUpgrade")
+        vals = {m.label: m.value for m in ms}
+        self.assertEqual(vals.get("Credits"), "1,250 點")
+        self.assertEqual(vals.get("Auto-Refill（Credits）"), "300 點")
+
+    def test_extract_claude_reset(self):
+        text = ("您的使用量\nPro\n進度正常。到星期一重設時，您的額度應仍綽綽有餘。\n目前工作階段\n於 下午3:00 重設\n已使用 59%\n"
+                "本週\n星期一上午9:00 重設\n已使用 25%\n上限重設\n完整重設\n於 12月11日 上午6:00 [GMT+8] 到期\n免費重設")
+        ms = web_reader.extract_metrics(text)
+        vals = [(m.label, m.value) for m in ms]
+        self.assertIn(("目前工作階段（已使用）", "59%"), vals)
+        self.assertIn(("本週（已使用）", "25%"), vals)
+        self.assertIn(("完整重設", "12/11 06:00 到期"), vals)
+
+    def test_grok_breakdown_donut(self):
+        text = ("Welcome, alex.\nPremium\nRenews Jan 26, 2027\nUpgrade\n72%\nused\nResets Dec 11\n"
+                "Grok Bot 42%\nGrok Build 12%\nImagine 11%\nChat 7%\nWeekly included usage")
+        ms = web_reader.extract_metrics(text)
+        donut = [m for m in ms if m.slices]
+        self.assertEqual(len(donut), 1)
+        self.assertEqual((donut[0].label, donut[0].value), ("Premium（used）", "72%"))
+        self.assertEqual(donut[0].slices, [("Grok Bot", 42.0), ("Grok Build", 12.0), ("Imagine", 11.0), ("Chat", 7.0)])
+        self.assertIn("Resets Dec 11", [m.label for m in ms])
+
+    def test_claude_share_donut(self):
+        text = ("目前工作階段\n於 下午3:00 重設\n已使用 51%\n本週\n星期一上午9:00 重設\n已使用 24%\n"
+                "Claude Code\n30%\n對話\n1%\nCowork\n69%")
+        ms = web_reader.extract_metrics(text)
+        vals = [(m.label, m.value) for m in ms if not m.slices]
+        self.assertIn(("目前工作階段（已使用）", "51%"), vals)
+        self.assertIn(("本週（已使用）", "24%"), vals)
+        donut = [m for m in ms if m.slices]
+        self.assertEqual(donut[0].slices, [("Claude Code", 30.0), ("對話", 1.0), ("Cowork", 69.0)])
+        self.assertIsNone(donut[0].ratio)
+
+    def test_independent_limits_not_grouped(self):
+        for text in (CHATGPT_LIKE, CLAUDE_LIKE, "目前用量\n已使用 50%\n每週上限\n已使用 50%"):
+            self.assertFalse(any(m.slices for m in web_reader.extract_metrics(text)), text)
+
+    def test_weekly_reset(self):
+        from datetime import datetime
+        from quota_monitor.providers.base import Metric, ProviderResult
+        now = datetime(2026, 12, 9, 4, 30)  # 週三
+        self.assertEqual(web_reader.next_weekly_reset(4, "01:13", now), datetime(2026, 12, 11, 1, 13))
+        # 剛好過了重設時間 → 下週
+        self.assertEqual(web_reader.next_weekly_reset(4, "01:13", datetime(2026, 12, 11, 1, 14)),
+                         datetime(2026, 12, 18, 1, 13))
+        res = ProviderResult("Grok", metrics=[Metric("Resets Dec 11", ""), Metric("Premium（used）", "72%", 0.72)])
+        web_reader.apply_weekly_reset(res, 4, "01:13", now)
+        m = res.metrics[0]
+        self.assertEqual((m.label, m.value), ("下次重設", "12/11（五）01:13"))
+        self.assertEqual(m.hint, "還有 1 天 20 小時")
+
+    def test_credit_total(self):
+        from quota_monitor.providers.base import ProviderResult
+        res = ProviderResult("Higgsfield", metrics=web_reader.extract_metrics("Plus Plan\nCredits\n740 left\nTop-up credits"))
+        web_reader.apply_credit_total(res, 1000)
+        m = res.metrics[0]
+        self.assertEqual((m.label, m.value, m.hint), ("點數（已使用）", "260 / 1,000", "剩餘 740 點"))
+        self.assertAlmostEqual(m.ratio, 0.26)
+        res = ProviderResult("Higgsfield", metrics=web_reader.extract_metrics("Credits\n1,250 credits"))
+        web_reader.apply_credit_total(res, 1000)
+        self.assertIsNone(res.metrics[0].ratio)  # 剩餘比總數多：不換算，提示使用者
+        self.assertTrue(res.notes)
+
+    def test_flow_daily_plus_monthly(self):
+        text = "PRO\n切換帳戶\n800 點 Google Flow 點數\n重設時間：12月27日中午12:47\n升級"
+        res = web_reader.result_from_text("Google Flow 點數", "https://flow.google.com",
+                                          "https://flow.google.com/", text, web_reader.LOGIN_HINT_EXTENSION)
+        web_reader.apply_credit_total(res, 1000, 50)
+        m = res.metrics[0]
+        self.assertEqual((m.label, m.value, m.hint),
+                         ("點數（已使用）", "250 / 1,050", "剩餘 800 點（每日 50＋每月 1,000）"))
+        self.assertIn("點數重設", [x.label for x in res.metrics])  # 網頁自己的重設時間保留
+        web_reader.apply_monthly_reset(res, 27, "02:19")
+        self.assertEqual([x.label for x in res.metrics].count("點數重設"), 1)  # 不重複加
+
+    def test_free_resets(self):
+        now = datetime(2026, 12, 10, 12, 0)
+        for avail in ("可用 2", "可用\n2", "可用2"):
+            text = ("每週上限\n16 小時 13 分鐘 後重設\n剩餘 91%\n用量上限重設\n"
+                    "使用一次重置，即可恢復你的 5 小時或每週用量額度，或同時恢復兩者\n" + avail + "\n歷史紀錄\n"
+                    "完整重置（每週 + 5 小時）\n到期時間：12月13日 上午6:08 [GMT+8]\n使用重置\n"
+                    "完整重置（每週 + 5 小時）\n到期時間：12月26日 下午12:28 [GMT+8]\n使用重置")
+            res = web_reader.result_from_text("ChatGPT", "u", "https://chatgpt.com/settings/usage", text)
+            web_reader.apply_free_resets(res, now)
+            got = [(m.label, m.value) for m in res.metrics if m.label.startswith(("🔄", "　└"))]
+            self.assertEqual(got, [("🔄 免費重設", "可用 2 次"),
+                                   ("　└ 完整重置(每週+5小時)", "12/13 06:08 到期"),
+                                   ("　└ 完整重置(每週+5小時)", "12/26 12:28 到期")], avail)
+            self.assertEqual(sum(m.value.endswith("到期") for m in res.metrics), 2)  # 不重複
+            self.assertEqual(res.raw["free_resets"], 2)
+        text = "本週\n已使用 25%\n上限重設\n完整重設\n於 12月11日 上午6:00 [GMT+8] 到期\n免費重設"
+        res = web_reader.result_from_text("Claude", "u", "https://claude.ai/settings/usage", text)
+        web_reader.apply_free_resets(res, now)
+        got = [(m.label, m.value, m.hint) for m in res.metrics if m.label.startswith(("🔄", "　└"))]
+        self.assertEqual(got, [("🔄 免費重設", "可用 1 次", "用了可以立刻恢復額度"),
+                               ("　└ 完整重設（免費）", "12/11 06:00 到期", "還有 18 小時到期，快過期了，需要時記得用")])
+        res = web_reader.result_from_text("Claude", "u", "https://claude.ai/settings/usage", "本週\n已使用 25%")
+        web_reader.apply_free_resets(res, now)
+        self.assertEqual(len(res.metrics), 1)  # 沒有重設卡就不加
+
+    def test_free_reset_layouts(self):
+        p = web_reader.parse_free_resets
+        self.assertEqual(p("上限重設\n完整重設\n免費重設\n於 12月11日 上午6:00 [GMT+8] 到期"),
+                         (1, [("完整重設", "12/11 06:00", True)]))  # 標籤夾在中間
+        self.assertEqual(p("Limit resets\nFull reset\nFree\nExpires Dec 11, 6:00 AM\nReset for free"),
+                         (1, [("Full reset", "Dec 11, 6:00 AM", True)]))
+        self.assertEqual(p("完整重設\n有效期限至 12月11日 上午6:00\n使用"), (1, [("完整重設", "12/11 06:00", False)]))
+        self.assertEqual(p("本週\n已使用 25%\n免費重設"), (1, []))  # 只有按鈕：至少提醒有一次
+        self.assertEqual(p("本週\n已使用 25%\n星期一上午9:00 重設"), (None, []))
+
+    def test_offers(self):
+        from quota_monitor.providers.base import ProviderResult
+        text = ("Image\nSpecial offers\nHiggsfield Isekai 3 days\n2 Free Generations\nGet\n"
+                "Higgsfield Genjutsu\n2 free generations\nTry\nOther\nHiggsfield MCP & CLI\n"
+                "Generate content with agents\nTry\n50 bonus credits\nConnect & verify in Discord\nConnect\n"
+                "Explore\nCommunity\nTrending\nPricing\nAbout\nCareers")
+        got = [(m.label, m.value, m.hint) for m in web_reader.parse_offers(text)]
+        self.assertEqual(got, [("🎁 Higgsfield Isekai", "剩 3 天", "2 Free Generations"),
+                               ("🎁 Higgsfield Genjutsu", "", "2 free generations"),
+                               ("🔗 Higgsfield MCP & CLI", "", "Generate content with agents"),
+                               ("🔗 50 bonus credits", "", "Connect & verify in Discord")])
+        self.assertEqual(web_reader.parse_offers("Credits\n740 left"), [])
+        res = ProviderResult("Higgsfield", metrics=web_reader.extract_metrics("Credits\n740 left"))
+        res.raw = {"extra_text": text}
+        web_reader.apply_credit_total(res, 1000)
+        web_reader.apply_offers(res, "higgsfield")
+        self.assertEqual(res.metrics[0].label, "點數（已使用）")  # 「50 bonus credits」不會被當成剩餘點數
+        self.assertEqual(len(res.metrics), 5)
+
+    def test_monthly_reset(self):
+        from quota_monitor.providers.base import ProviderResult
+        nxt = web_reader.next_monthly_reset
+        self.assertEqual(nxt(27, "02:19", datetime(2026, 12, 10, 12, 0)), datetime(2026, 12, 27, 2, 19))
+        self.assertEqual(nxt(27, "02:19", datetime(2026, 12, 27, 2, 20)), datetime(2027, 1, 27, 2, 19))
+        self.assertEqual(nxt(31, "00:00", datetime(2027, 2, 1)), datetime(2027, 2, 28, 0, 0))  # 2 月沒有 31 號
+        res = ProviderResult("Higgsfield", metrics=web_reader.extract_metrics("Plus Plan\nCredits\n740 left"))
+        web_reader.apply_credit_total(res, 1000)
+        web_reader.apply_monthly_reset(res, 27, "02:19", datetime(2026, 12, 10, 12, 0))
+        m = res.metrics[1]
+        self.assertEqual((m.label, m.value, m.hint), ("點數重設", "12/27（日）02:19", "還有 16 天 14 小時"))
+        from quota_monitor import ranking
+        r = ranking.rank_one("higgsfield", "Higgsfield", res, datetime(2026, 12, 10, 12, 0))
+        self.assertAlmostEqual(r.reset_hours, 16 * 24 + 14 + 19 / 60, places=2)
+
+    def test_promo_lines_ignored(self):
+        for promo in ("購買使用量額度\n最高省 30%", "購買使用量額度 最高省 30%", "Upgrade Plan 65% OFF",
+                      "Save up to 20%"):
+            text = "本週\n已使用 25%\n" + promo
+            ms = web_reader.extract_metrics(text)
+            self.assertEqual([(m.label, m.value) for m in ms], [("本週（已使用）", "25%")], promo)
+
+    def test_detect_plan(self):
+        d = web_reader.detect_plan
+        self.assertEqual(d("claude", "設定\nAlex\nPro plan\n使用量"), "Claude Pro")
+        self.assertEqual(d("claude", "Alex\nMax plan (5x)\n"), "Claude Max 5x")
+        self.assertEqual(d("chatgpt", "Alex Chen\nPlus\n使用情況"), "ChatGPT Plus")
+        self.assertEqual(d("chatgpt", CHATGPT_LIKE), "ChatGPT Plus")
+        self.assertEqual(d("gemini", "Gemini\nPRO\n用量限制"), "Gemini Pro")
+        self.assertEqual(d("grok", "Premium\n72%\nused"), "Grok Premium")
+        self.assertEqual(d("grok", "Welcome\nPremium\nRenews Jan 26, 2027\nUpgrade\n72%"), "Grok Premium")
+        self.assertEqual(d("claude", "您的使用量\nPro\n目前工作階段"), "Claude Pro")
+        self.assertEqual(d("grok", "SuperGrok Heavy\n10%"), "SuperGrok Heavy")
+        self.assertEqual(d("higgsfield", "user2026\nPlus Plan\nCredits\n740 left"), "Higgsfield Plus Plan")
+        self.assertEqual(d("perplexity", "帳戶\nPerplexity Pro\n"), "Perplexity Pro")
+        self.assertEqual(d("copilot", "Microsoft 365 Family\n管理"), "Microsoft 365 Family")
+
+    def test_google_flow_credits(self):
+        text = ("Google Flow\nFlow Music\nFlow TV\nMeet the new image editor\nGoogle\nAlex\nalex@example.com\n"
+                "PRO\n切換帳戶\n1,050 點 Google Flow 點數\n重設時間：12月27日中午12:47\n升級\n管理訂閱項目")
+        res = web_reader.result_from_text("Google Flow 點數", "https://flow.google.com",
+                                          "https://flow.google.com/", text)
+        web_reader.apply_plan(res, "flow")
+        got = [(m.label, m.value) for m in res.metrics]
+        self.assertEqual(got, [("方案", "Google AI Pro"), ("剩餘點數", "1,050 點"), ("點數重設", "12/27 12:47")])
+
+    def test_antigravity(self):
+        text = ("Models & Usage\nManage your model quota and credits.\nPlan\nYour plan: Google AI Pro\n"
+                "You can upgrade to a Google AI Ultra plan to receive higher rate limits.\nUpgrade to AI Ultra\n"
+                "Gemini Models\nWeekly Limit Remaining\n"
+                "You have used some of your weekly limit, it will fully refresh in 5 days, 4 hours.\n99%\n"
+                "Five Hour Limit Remaining\n100%\nClaude and GPT models\nWeekly Limit Remaining\n100%\n"
+                "Five Hour Limit Remaining\n70%")
+        url = "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models"
+        res = web_reader.result_from_text("Antigravity", url, url, text)
+        web_reader.apply_site_parser(res, "antigravity")
+        web_reader.apply_plan(res, "antigravity")
+        got = [(m.label, m.value) for m in res.metrics]
+        self.assertEqual(got, [("方案", "Google AI Pro"), ("Gemini・每週（已使用）", "1%"),
+                               ("Gemini・5 小時（已使用）", "0%"), ("Claude／GPT・每週（已使用）", "0%"),
+                               ("Claude／GPT・5 小時（已使用）", "30%")])
+        self.assertEqual(res.metrics[1].hint, "5 天 4 小時 後完全恢復")
+        self.assertAlmostEqual(res.metrics[4].ratio, 0.3)
+
+    def test_qwen_free(self):
+        text = ("設定\n通用\n用量\n帳單\n用量\n升級\nAgent 用量\n影片積分\n方案額度\n"
+                "Qwen Code、Agent 模式、Coder 和深入研究共享使用額度，不包含一般對話，如需取得更多額度，請升級方案。\n"
+                "每週額度\n7 天 1 小時後重置\n剩餘 100%\n額度重置\n使用重置卡恢復每週額度\n暫無重置次數\n歷史紀錄")
+        url = "https://chat.qwen.ai/settings/usage-billing"
+        res = web_reader.result_from_text("Qwen", url, url, text)
+        web_reader.apply_plan(res, "qwen")
+        got = [(m.label, m.value) for m in res.metrics]
+        self.assertEqual(got[0], ("方案", "免費方案"))
+        self.assertIn(("每週額度（已使用）", "0%"), got)
+        self.assertIn(("7 天 1 小時後重置", ""), got)
+        self.assertEqual(res.raw.get("plan"), "free")
+        # 側邊欄寫 Free，或付費方案名稱
+        self.assertEqual(web_reader.detect_plan("qwen", "Alex Chen\nFree\n升級"), "免費方案")
+        self.assertEqual(web_reader.detect_plan("qwen", "Alex Chen\nPro"), "Qwen Pro")
+
+    def test_kimi_free(self):
+        text = ("返回\n帳號與安全\n我的訂閱\nFree\n升級以解鎖更多功能\n升級訂閱\n用量進度\n總使用量  2.25%\n"
+                "檢視明細\nKimi\n2027-01-10 10:09 後重置")
+        url = "https://kimi.ai/settings/subscription"
+        res = web_reader.result_from_text("Kimi", url, url, text)
+        web_reader.apply_plan(res, "kimi")
+        got = [(m.label, m.value) for m in res.metrics]
+        self.assertEqual(got[0], ("方案", "免費方案"))
+        self.assertIn(("總使用量", "2.25%"), got)
+        self.assertIn(("2027-01-10 10:09 後重置", ""), got)
+        self.assertEqual(res.raw.get("plan"), "free")
+        self.assertEqual(web_reader.detect_plan("kimi", "我的訂閱\nAllegretto\n用量進度"), "Kimi Allegretto")
+
+    def test_every_site_has_home_url(self):
+        for key in web_reader.DEFAULT_SITES:
+            self.assertTrue(web_reader.HOME_URLS.get(key, "").startswith("https://"), key)
+
+    def test_gemini_notebook(self):
+        def run(upgrade):
+            text = ("Gemini Notebook\n我的筆記本\n除濕機韌體研發外包...\n2026年11月8日 · 1 個來源\n"
+                    "Gemini Notebook AI 用量與限制\nGemini Notebook 在一段時間內的用量上限，視方案限制而定。\n"
+                    "Gemini Notebook 目前 AI 用量\n已使用 0%\n重設時間為 上午11:37\n每週上限\n已使用 0%\n"
+                    f"重設時間為 12月15日 下午1:37\n{upgrade}\n升級")
+            u = "https://notebook.google.com/"
+            res = web_reader.result_from_text("Gemini Notebook", u, u, text)
+            web_reader.apply_site_parser(res, "notebook")
+            web_reader.apply_plan(res, "notebook")
+            return res
+        pro = run("升級至 AI Ultra：享有 AI Pro 方案 5 倍的使用額度")
+        got = [(m.label, m.value) for m in pro.metrics]
+        self.assertEqual(got, [("方案", "Google AI Pro"), ("目前 AI 用量（已使用）", "0%"), ("重設時間為 上午11:37", ""),
+                               ("每週上限（已使用）", "0%"), ("重設時間為 12月15日 下午1:37", "")])
+        free = run("升級至 AI Plus：享有目前方案兩倍的使用額度")
+        self.assertEqual(free.metrics[0].value, "免費方案")
+        self.assertEqual(free.raw.get("plan"), "free")
+
+    def test_plan_not_from_upsell_or_price_table(self):
+        d = web_reader.detect_plan
+        self.assertEqual(d("gemini", "訂閱 AI Ultra 即享 5 倍用量\n已使用 2%"), "")
+        self.assertEqual(d("chatgpt", "Plus\nUS$20 / month\nPro\nUS$200 / month"), "")
+        self.assertEqual(d("claude", "Upgrade to Pro plan\n"), "")
+
+    def test_apply_plan(self):
+        res = web_reader.result_from_text("ChatGPT", "https://chatgpt.com/x", "https://chatgpt.com/x",
+                                          "Plus\n5 小時用量上限\n剩餘 96%")
+        web_reader.apply_plan(res, "chatgpt")
+        self.assertEqual((res.metrics[0].label, res.metrics[0].value), ("方案", "ChatGPT Plus"))
+        web_reader.apply_plan(res, "chatgpt", "ChatGPT Pro")  # 手動填寫的優先
+        self.assertEqual([m.value for m in res.metrics if m.label == "方案"], ["ChatGPT Pro"])
+        free = web_reader.result_from_text("P", "https://a.b/s", "https://a.b/s", "免費方案 · 升級")
+        web_reader.apply_plan(free, "perplexity")
+        self.assertEqual([m.value for m in free.metrics if m.label == "方案"], ["免費方案"])
+
+    def test_extract_chatgpt_like(self):
+        ms = web_reader.extract_metrics(CHATGPT_LIKE)
+        pct = {m.label: m for m in ms if m.value.endswith("%")}
+        self.assertEqual({k: m.value for k, m in pct.items()},
+                         {"5 小時用量上限（已使用）": "4%", "每週上限（已使用）": "6%"})
+        self.assertAlmostEqual(pct["5 小時用量上限（已使用）"].ratio, 0.04)
+        self.assertFalse(pct["每週上限（已使用）"].higher_is_better)
+        labels = [m.label for m in ms]
+        self.assertIn("3 小時 27 分鐘 後重設", labels)
+        vals = [(m.label, m.value) for m in ms]
+        self.assertIn(("用量上限重設（可用次數）", "2 次"), vals)
+        self.assertIn(("完整重置(每週+5小時)", "12/13 06:08 到期"), vals)
+        self.assertIn(("完整重置(每週+5小時)", "12/26 12:28 到期"), vals)
+        self.assertFalse(any(lb.startswith("到期時間") for lb in labels))
+        self.assertFalse(any("即可恢復" in lb for lb in labels))  # 說明句子不列入
+        self.assertEqual(labels.count("5 小時用量上限"), 0)  # 小標題已併進百分比那一行
+
+    def test_extract_claude_like(self):
+        ms = web_reader.extract_metrics(CLAUDE_LIKE)
+        pct = [m for m in ms if m.value.endswith("%")]
+        self.assertEqual([m.value for m in pct], ["45%", "12%"])
+        self.assertAlmostEqual(pct[0].ratio, 0.45)
+        self.assertFalse(pct[0].higher_is_better)
+        self.assertEqual(pct[0].label, "Current session（used）")
+        self.assertEqual(pct[1].label, "All models（used）")
+        labels = [m.label for m in ms]
+        self.assertIn("Resets in 3 hr 12 min", labels)
+        self.assertNotIn("Settings", labels)  # 純標題（沒有數字）不顯示
+
+    def test_percent_label_from_previous_line(self):
+        ms = web_reader.extract_metrics("每週額度\n80%\n")
+        self.assertEqual(ms[0].label, "每週額度")
+        self.assertEqual(ms[0].value, "80%")
+
+    def test_remaining_converted_to_used(self):
+        ms = web_reader.extract_metrics("剩餘額度 30%")
+        self.assertEqual((ms[0].label, ms[0].value), ("已使用額度", "70%"))
+        self.assertAlmostEqual(ms[0].ratio, 0.7)
+        self.assertFalse(ms[0].higher_is_better)
+        ms = web_reader.extract_metrics("Weekly limit\n12.5% left")
+        self.assertEqual((ms[0].label, ms[0].value), ("Weekly limit（used）", "87.5%"))
+
+    def test_login_detection(self):
+        self.assertTrue(web_reader.looks_like_login("https://x.com/login", "", False))
+        self.assertTrue(web_reader.looks_like_login("https://x.com/a", "Log in to continue", False))
+        self.assertFalse(web_reader.looks_like_login("https://x.com/a", "Log in\n45% used", True))
+
+
+CHROMIUM = os.environ.get("TEST_CHROMIUM_PATH")
+
+
+@unittest.skipUnless(CHROMIUM, "設定 TEST_CHROMIUM_PATH 才跑瀏覽器測試")
+class BrowserTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        os.environ["LOCALAPPDATA"] = cls.tmp
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.server.server_port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def test_read_sites(self):
+        got = {}
+        opts = web_reader.BrowserOptions(channel=None, executable_path=CHROMIUM, headless=True)
+        web_reader.read_sites([("a", "A", self.base + "/usage"), ("b", "B", self.base + "/protected")],
+                              opts, lambda k, r: got.__setitem__(k, r))
+        a, b = got["a"], got["b"]
+        self.assertEqual(a.errors, [])
+        values = {m.label: m.value for m in a.metrics}
+        self.assertEqual(values.get("Current session（used）"), "45%")
+        self.assertEqual(values.get("All models（used）"), "12%")
+        self.assertEqual(values.get("Extra credits remaining"), "3 點")  # JavaScript 產生的內容也讀得到
+        self.assertTrue(b.errors and "尚未登入" in b.errors[0])
+        self.assertTrue(Path(self.tmp, "AIQuotaMonitor", "browser-profile").exists())
+
+    def test_missing_browser_reports_error(self):
+        got = {}
+        opts = web_reader.BrowserOptions(channel=None, executable_path="/nonexistent/chrome", headless=True)
+        web_reader.read_sites([("a", "A", self.base + "/usage")], opts, lambda k, r: got.__setitem__(k, r))
+        self.assertEqual(got["a"].status, "error")
+
+
+if __name__ == "__main__":
+    unittest.main()

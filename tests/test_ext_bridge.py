@@ -1,0 +1,164 @@
+"""擴充功能模式測試：
+  • 不開瀏覽器：用 HTTP 模擬擴充功能的回報流程與 token 檢查。
+  • 設定 TEST_CHROMIUM_PATH 時：用真的 Chromium 載入擴充功能，從觸發頁一路跑到結果。
+"""
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from quota_monitor import ext_bridge, web_reader  # noqa: E402
+from test_web_reader import Handler as SiteHandler  # noqa: E402
+
+
+def post(url, body):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+class Collector:
+    def __init__(self):
+        self.results = {}
+        self.done = threading.Event()
+        self.done_msg = None
+
+    def on_result(self, k, r):
+        self.results[k] = r
+
+    def on_done(self, msg):
+        self.done_msg = msg
+        self.done.set()
+
+
+SITES = [("claude", "Claude 訂閱", "https://claude.ai/settings/usage"),
+         ("grok", "Grok 訂閱", "https://grok.com/dashboard"),
+         ("copilot", "Copilot 點數", "https://account.microsoft.com/services")]
+
+
+class SimulatedExtensionTests(unittest.TestCase):
+    def setUp(self):
+        os.environ.setdefault("NO_PROXY", "127.0.0.1")
+        self.opened = []
+        self.bridge = ext_bridge.Bridge(opener=self.opened.append)
+
+    def tearDown(self):
+        self.bridge.shutdown()
+
+    def test_full_flow(self):
+        c = Collector()
+        url = self.bridge.start(SITES, "chrome", c.on_result, c.on_done)
+        self.assertEqual(self.opened, [url])
+        page = urllib.request.urlopen(url, timeout=5).read().decode()
+        job = json.loads(re.search(r'id="aiqm-job">(.*?)</script>', page).group(1))
+        self.assertEqual([s["key"] for s in job["sites"]], ["claude", "grok", "copilot"])
+        base, token = job["base"], job["token"]
+        self.assertEqual(post(base + "/aiqm/hello", {"token": "wrong"}), 403)
+        self.assertEqual(post(base + "/aiqm/hello", {"token": token}), 200)
+        post(base + "/aiqm/result", {"token": token, "key": "claude", "url": "x",
+                                     "final_url": "https://claude.ai/settings/usage",
+                                     "text": "Current session\n45% used\nWeekly\n12% used"})
+        post(base + "/aiqm/result", {"token": token, "key": "grok", "offsite": True, "error": "Cannot access"})
+        post(base + "/aiqm/done", {"token": token})
+        self.assertTrue(c.done.wait(5))
+        self.assertEqual(c.results["claude"].status, "ok")
+        self.assertIn("平常的瀏覽器", c.results["grok"].errors[0])
+        self.assertEqual(c.results["copilot"].status, "error")  # 沒回傳的網站
+        # 工作結束後 token 失效
+        self.assertEqual(post(base + "/aiqm/hello", {"token": token}), 403)
+
+    def test_no_extension_times_out(self):
+        old = ext_bridge.HELLO_TIMEOUT
+        ext_bridge.HELLO_TIMEOUT = 0.5
+        try:
+            c = Collector()
+            self.bridge.start(SITES[:1], "chrome", c.on_result, c.on_done)
+            self.assertTrue(c.done.wait(5))
+            self.assertIn("擴充功能", c.results["claude"].errors[0])
+        finally:
+            ext_bridge.HELLO_TIMEOUT = old
+
+    def test_bundled_extension_files(self):
+        d = ext_bridge.bundled_extension_dir()
+        manifest = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["manifest_version"], 3)
+        for f in ("background.js", "trigger.js"):
+            self.assertTrue((d / f).exists(), f)
+
+
+@unittest.skipUnless(os.environ.get("TEST_CHROMIUM_PATH"), "未設定 TEST_CHROMIUM_PATH")
+class RealExtensionTests(unittest.TestCase):
+    def test_extension_reads_pages(self):
+        from playwright.sync_api import sync_playwright
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), SiteHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        site = f"http://127.0.0.1:{srv.server_port}"
+        sites = [("claude", "Claude 訂閱", site + "/usage"),
+                 ("chatgpt", "ChatGPT", site + "/protected"),
+                 ("copilot", "Copilot 點數", site + "/other"),
+                 ("flow", "Google Flow 點數", site + "/flow"),
+                 ("gemini", "Gemini", site + "/slow"),
+                 ("notebook", "Gemini Notebook", site + "/notebook"),
+                 ("higgsfield", "Higgsfield 點數", site + "/higgs")]
+        ext = str(ext_bridge.bundled_extension_dir())
+        c = Collector()
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                tempfile.mkdtemp(), executable_path=os.environ["TEST_CHROMIUM_PATH"], headless=False,
+                args=[f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
+            try:
+                keep = ctx.pages[0] if ctx.pages else ctx.new_page()  # 觸發頁會被擴充功能關掉，另外留一頁等待
+                if not ctx.service_workers:
+                    ctx.wait_for_event("serviceworker", timeout=15_000)
+                bridge = ext_bridge.Bridge(opener=lambda u: ctx.new_page().goto(u))
+                bridge.start(sites, "chrome", c.on_result, c.on_done)
+                for _ in range(240):
+                    if c.done.is_set():
+                        break
+                    keep.wait_for_timeout(500)
+                bridge.shutdown()
+            finally:
+                ctx.close()
+                srv.shutdown()
+        self.assertTrue(c.done.is_set(), "擴充功能沒有完成")
+        claude = c.results["claude"]
+        self.assertEqual(claude.status, "ok", claude.errors)
+        self.assertIn("45%", [m.value for m in claude.metrics])
+        self.assertIn(("Extra credits remaining", "3 點"), [(m.label, m.value) for m in claude.metrics])  # 前端程式產生的文字
+        self.assertEqual(web_reader.parse_free_resets(claude.raw["page_text"])[0], 1)  # 7 秒後才出現的「上限重設」也要等到
+        self.assertTrue(c.results["chatgpt"].errors)  # 被導向登入頁
+        self.assertEqual(c.results["copilot"].status, "empty")
+        slow = [m.value for m in c.results["gemini"].metrics]  # 等頁面載完才讀，不會漏掉後出現的數字
+        self.assertIn("59%", slow)
+        self.assertIn("25%", slow)
+        nb = [m.value for m in c.results["notebook"].metrics]  # 自動點「設定 → 用量」才讀得到
+        self.assertIn("3%", nb, c.results["notebook"].raw.get("click_log"))
+        self.assertIn("12%", nb)
+        self.assertIn("齒輪：已點", c.results["notebook"].raw.get("click_log", ""))
+        higgs = c.results["higgsfield"]  # 滑鼠停在小禮物上才出現的優惠（只停留，不點擊）
+        self.assertIn("Special offers", higgs.raw.get("extra_text", ""))
+        self.assertNotIn("CLICKED", higgs.raw.get("extra_text", ""))
+        offers = web_reader.parse_offers(higgs.raw["extra_text"])
+        self.assertEqual(offers[0].label, "🎁 Higgsfield Isekai")
+        flow = [(m.label, m.value) for m in c.results["flow"].metrics]  # 自動點開頭像選單才讀得到
+        self.assertIn(("剩餘點數", "1,050 點"), flow)
+        self.assertIn(("點數重設", "12/27 12:47"), flow)
+
+
+if __name__ == "__main__":
+    unittest.main()
