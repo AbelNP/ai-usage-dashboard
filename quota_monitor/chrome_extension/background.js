@@ -7,13 +7,13 @@
 //   lib/common.js      共用小工具
 //   lib/rules.js       網站規則（site_rules.json：等待條件、要點的選單；可熱修補）
 //   lib/page.js        分頁裡的動作（讀文字、點選單、滑鼠移過去；含不點購買／升級的安全限制）
-//   lib/readers.js     直接讀資料：RPC、API、旁聽到的回應
+//   lib/readers.js     直接讀資料：RPC、API、旁聽到的回應；用量 API 的文字區塊格式
 //   sites/<網站>.js    各網站專屬的程式碼（API 回應怎麼轉成文字）
 importScripts(
   "lib/common.js", "lib/rules.js", "lib/page.js", "lib/readers.js", "sites/_registry.js",
   "sites/claude.js", "sites/chatgpt.js", "sites/grok.js", "sites/gemini.js", "sites/antigravity.js",
   "sites/notebook.js", "sites/flow.js", "sites/higgsfield.js", "sites/copilot.js", "sites/perplexity.js",
-  "sites/qwen.js", "sites/kimi.js", "sites/manus.js",
+  "sites/qwen.js", "sites/kimi.js", "sites/manus.js", "sites/cursor.js", "sites/github_copilot.js",
 );
 
 // 判斷「畫面不再變化」時忽略時鐘／倒數（34:05:32 這種每秒都在變的數字）
@@ -159,13 +159,31 @@ async function readSite(site, rules) {
   let fgRelease = null;
   try {
     await waitLoaded(tab.id, 45000);
+    const preLog = [];
+    if (S.usage) {
+      // 網站自己的用量 API（sites/<網站>.js 的 usage）：在網頁裡呼叫、沿用登入，
+      // 讀到就不用等畫面、不用點選單；讀不到（沒登入、網站改版）才照原本的方式讀畫面
+      await sleep(1500);
+      const r = await apiRead(tab.id, S.usage);
+      if (r.text) {
+        let info = {};
+        try { info = await chrome.tabs.get(tab.id); } catch (e) { /* 分頁已關閉 */ }
+        return {
+          key: site.key, url: site.url, final_url: info.url || site.url, title: info.title || "",
+          text: r.text, extra_text: "",
+          click_log: "v" + chrome.runtime.getManifest().version + " 用用量 API 直接讀到 " + S.usage.name,
+          rules_version: rules.version,
+        };
+      }
+      preLog.push(S.usage.name + " API 讀取失敗（" + String(r.error).slice(0, 80) + "），改讀畫面");
+    }
     await sleep(3000); // 讓網頁前端把數字畫出來
     // 網頁常常一段一段載入（例如 Claude 先出現目前工作階段，每週上限和用量分配稍後才出現），
     // 所以要等到「有數字」而且文字連續幾次都沒有再變，才算顯示完成；最多再等 30 秒。
     let page = null;
     let lastErr = "";
     const mustRe = R.must ? new RegExp(R.must, "im") : null;
-    const loadLog = [];
+    const loadLog = preLog;
     let backTo = null;
     let captured = false;
     // 背景分頁的畫面會被瀏覽器暫停繪製，有些網站（Antigravity）要切到前景看過才會畫出來：

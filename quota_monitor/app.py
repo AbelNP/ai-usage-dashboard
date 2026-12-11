@@ -19,6 +19,7 @@ from .providers.base import Metric, ProviderResult, describe_error
 BRAND = {
     "deepseek": ("DeepSeek", "#4D6BFE"),
     "typesafe": ("TypeSafe (Jev)", "#6D28D9"),
+    "poe": ("Poe", "#5D5CDE"),
 }
 STATUS_TEXT = {
     "ok": ("● 正常", "#1E8E3E"),
@@ -509,6 +510,9 @@ class SettingsDialog(tk.Toplevel):
         ],
         "typesafe": [
             ("api_key", "API 金鑰（TypeSafe 主控台建立）", True),
+        ],
+        "poe": [
+            ("api_key", "API 金鑰（poe.com/api/keys 建立）", True),
         ],
     }
 
@@ -1306,7 +1310,7 @@ class App(tk.Tk):
         else:
             mins = self.settings.get("refresh_minutes", 0)
             auto = f"API 額度每 {mins} 分鐘自動更新" if mins else "API 自動更新已關閉"
-            self.statusbar.configure(text=f"完成。{self._health_summary()}{auto}。金鑰只會傳送到各家官方 API（api.deepseek.com、api.typesafe.ai）。")
+            self.statusbar.configure(text=f"完成。{self._health_summary()}{auto}。金鑰只會傳送到各家官方 API（api.deepseek.com、api.typesafe.ai、api.poe.com）。")
 
     def _health_summary(self) -> str:
         """狀態列的健康總覽：「健康：正常 8、注意 1、異常 2。」"""

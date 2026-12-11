@@ -26,7 +26,7 @@ def describe(res: ProviderResult, key: str, mode: str, parsed_by_site: bool) -> 
     browser = "Chrome" if mode == "extension" else "專用瀏覽器"
     if raw.get("source") == "agy usage --json":
         return {"source": "agy usage --json（官方指令）", "level": "high"}
-    if "用 RPC 直接讀到用量" in log:
+    if "用 RPC 直接讀到用量" in log or "用用量 API 直接讀到" in log:
         return {"source": f"{browser} → 網站用量 API", "level": "high"}
     if "旁聽到" in log:
         return {"source": f"{browser} → 網頁的用量 API 回應", "level": "high"}

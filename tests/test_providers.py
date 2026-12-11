@@ -60,7 +60,7 @@ class ProviderTests(unittest.TestCase):
         return {m.label: m for m in res.metrics}
 
     def test_api_providers(self):
-        self.assertEqual(list(PROVIDERS), ["deepseek", "typesafe"])
+        self.assertEqual(list(PROVIDERS), ["deepseek", "typesafe", "poe"])
 
     def test_typesafe(self):
         res = typesafe_provider.fetch({}, {"api_key": "ts-key"})
@@ -106,7 +106,7 @@ class ConfigMigrationTests(unittest.TestCase):
                "providers": {"anthropic": {"enabled": True, "budget": 5}, "deepseek": {"enabled": False}},
                "web": {"consent": True, "browser": "msedge", "sites": {}}}
         s = config._migrate(config._merge(config.DEFAULT_SETTINGS, old), 1)
-        self.assertEqual(list(s["providers"]), ["deepseek", "typesafe"])
+        self.assertEqual(list(s["providers"]), ["deepseek", "typesafe", "poe"])
         self.assertFalse(s["providers"]["deepseek"]["enabled"])
         self.assertEqual(s["web"]["browser"], "chrome")
         self.assertTrue(s["web"]["consent"])

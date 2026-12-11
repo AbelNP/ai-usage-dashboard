@@ -30,6 +30,7 @@ DEFAULT_SETTINGS = {
     "providers": {
         "deepseek": {"enabled": True},
         "typesafe": {"enabled": True},
+        "poe": {"enabled": True},
     },
     "web": {
         "consent": False,
@@ -52,6 +53,7 @@ DEFAULT_SETTINGS = {
 ENV_VARS = {
     ("deepseek", "api_key"): "DEEPSEEK_API_KEY",
     ("typesafe", "api_key"): "TYPESAFE_API_KEY",
+    ("poe", "api_key"): "POE_API_KEY",
 }
 
 

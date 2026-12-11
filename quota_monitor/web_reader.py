@@ -386,8 +386,109 @@ def detect_plan(key: str, text: str) -> str:
     return ""
 
 
+# ---- 擴充功能用「網站自己的用量 API」讀到的資料（chrome_extension/lib/readers.js 的 apiBlock）----
+# 一行一筆、欄位用「｜」分開，格式固定，不用猜畫面文字：
+#   百分比｜名稱｜已使用 %｜重設時間（ISO）
+#   金額｜名稱｜已使用｜上限（可空白）｜幣別｜重設時間
+#   數量｜名稱｜已使用｜上限（可空白）｜單位｜重設時間
+#   餘額｜名稱｜數值｜單位
+API_BLOCK_BEGIN, API_BLOCK_END = "【用量 API】", "【/用量 API】"
+CURRENCY = {"USD": "US$", "EUR": "€", "GBP": "£", "JPY": "¥", "CNY": "¥", "TWD": "NT$"}
+
+
+def api_block_lines(text: str) -> Optional[list[str]]:
+    """文字裡有用量 API 區塊就回傳區塊內的各行，沒有就回傳 None。"""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    if API_BLOCK_BEGIN not in lines:
+        return None
+    start = lines.index(API_BLOCK_BEGIN) + 1
+    end = lines.index(API_BLOCK_END, start) if API_BLOCK_END in lines[start:] else len(lines)
+    return lines[start:end]
+
+
+def api_time(value: str, now: Optional[datetime] = None) -> str:
+    """ISO 時間 → 本機時間「12/13（六）06:08」；看不懂就回傳空字串。"""
+    value = (value or "").strip()
+    if not value:
+        return ""
+    try:
+        t = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if t.tzinfo is not None:
+        t = t.astimezone().replace(tzinfo=None)
+    return f"{t.month}/{t.day}（{WEEKDAYS[t.weekday()]}）{t:%H:%M}"
+
+
+def _num(value: str) -> Optional[float]:
+    try:
+        return float(str(value).replace(",", "").strip())
+    except ValueError:
+        return None
+
+
+def _fmt_num(x: float) -> str:
+    return f"{x:,.0f}" if abs(x - round(x)) < 1e-9 else f"{x:,.2f}"
+
+
+def _money(x: float, currency: str) -> str:
+    cur = (currency or "USD").upper()
+    sym = CURRENCY.get(cur)
+    n = f"{x:,.0f}" if abs(x - round(x)) < 1e-9 else f"{x:,.2f}"  # 整數不寫小數：US$50
+    return f"{sym}{n}" if sym else f"{n} {cur}"
+
+
+def _used_label(name: str) -> str:
+    """「5 小時工作階段」→「5 小時工作階段（已使用）」；名稱已經有括號就併進去：「每週（Sonnet，已使用）」。"""
+    if name.endswith("）") and "（" in name:
+        return name[:-1] + "，已使用）"
+    return f"{name}（已使用）"
+
+
+def parse_api_block(text: str) -> Optional[list[Metric]]:
+    """把用量 API 區塊轉成卡片的各列；沒有區塊就回傳 None（照一般方式讀畫面）。"""
+    lines = api_block_lines(text)
+    if lines is None:
+        return None
+    out: list[Metric] = []
+    for line in lines:
+        f = [x.strip(" \t") for x in line.split("｜")]  # 名稱開頭的全形空白（「　└」縮排）要留著
+        kind, name = f[0], (f[1] if len(f) > 1 else "")
+        if not name:
+            continue
+        if kind == "百分比" and len(f) >= 3 and (pct := _num(f[2])) is not None:
+            reset = api_time(f[3]) if len(f) > 3 else ""
+            out.append(Metric(_used_label(name), f"{pct:g}%", min(max(pct / 100, 0.0), 1.0),
+                              hint=f"{reset} 重設" if reset else ""))
+        elif kind in ("金額", "數量") and len(f) >= 3 and (used := _num(f[2])) is not None:
+            limit = _num(f[3]) if len(f) > 3 and f[3] else None
+            unit = f[4] if len(f) > 4 else ""
+            reset = api_time(f[5]) if len(f) > 5 else ""
+            if kind == "金額":
+                value = _money(used, unit) + (f" / {_money(limit, unit)}" if limit else "")
+            else:
+                value = _fmt_num(used) + (f" / {_fmt_num(limit)}" if limit else "") + (f" {unit}" if unit else "")
+            ratio = min(max(used / limit, 0.0), 1.0) if limit else None
+            out.append(Metric(_used_label(name), value, ratio, hint=f"{reset} 重設" if reset else ""))
+        elif kind == "餘額" and len(f) >= 3:
+            v = _num(f[2])
+            unit = f[3] if len(f) > 3 else ""
+            value = (_fmt_num(v) if v is not None else f[2]) + (f" {unit}" if unit else "")
+            out.append(Metric(name, value))
+    # 和上一列同一個重設時間（例如 Cursor 整個計費週期一起重設）：只寫在第一列，版面才不會重複
+    last = ""
+    for m in out:
+        if m.hint and m.hint == last:
+            m.hint = ""
+        elif m.hint:
+            last = m.hint
+    return out
+
+
 def apply_site_parser(res: ProviderResult, key: str) -> bool:
     """有專用解析（sites/<網站>.py 的 parse）而且讀到東西：取代通用擷取的結果，回傳 True。"""
+    if api_block_lines(res.raw.get("page_text", "")) is not None and res.metrics:
+        return True  # 用量 API 的資料：result_from_text 已經照固定格式解析好了
     parser = ADAPTERS[key].parse if key in ADAPTERS else None
     if not parser or (res.errors and not res.metrics):
         return False
@@ -805,6 +906,11 @@ def result_from_text(name: str, url: str, final_url: str, text: str,
     """把讀到的頁面文字整理成卡片要顯示的結果（專用瀏覽器與擴充功能共用）。"""
     res = ProviderResult(name)
     res.raw = {"url": url, "final_url": final_url, "page_text": text[:20_000]}
+    api_metrics = parse_api_block(text)
+    if api_metrics:
+        # 網站自己的用量 API 回傳的數字：格式固定，不用通用擷取，也不必判斷登入頁、免費方案
+        res.metrics.extend(api_metrics)
+        return res
     metrics = [m for m in extract_metrics(text) if not STORAGE_RE.search(f"{m.label} {m.value}")]
     url_low = final_url.lower()
     if has_trial_offer(text) and not any(h in url_low for h in LOGIN_URL_HINTS):

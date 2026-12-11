@@ -4,8 +4,8 @@
 
 在 Windows 上用圖形介面查詢 AI 服務的額度：
 
-- **📊 網頁額度**：透過你平常的 Chrome（沿用已登入的帳號，需安裝附帶的擴充功能），讀取 Claude、ChatGPT、Grok、Gemini、Google Flow、Antigravity、Gemini Notebook、Copilot、Perplexity、Qwen、Kimi、Manus、Higgsfield 訂閱／免費版的用量頁面，按「🏆 建議用哪家」依剩餘額度與重設時間排出現在該優先用哪家，並顯示訂閱方案名稱（例如 Claude Pro、ChatGPT Plus；偵測不到時可在設定手動填寫）。
-- **API 額度**：查詢 DeepSeek 開放平台的 API 帳戶餘額；檢查 TypeSafe（Jev）API 金鑰並列出可用模型。
+- **📊 網頁額度**：透過你平常的 Chrome（沿用已登入的帳號，需安裝附帶的擴充功能），讀取 Claude、ChatGPT、Grok、Gemini、Google Flow、Antigravity、Gemini Notebook、Copilot、Perplexity、Qwen、Kimi、Manus、Higgsfield、Cursor、GitHub Copilot 訂閱／免費版的用量頁面，按「🏆 建議用哪家」依剩餘額度與重設時間排出現在該優先用哪家，並顯示訂閱方案名稱（例如 Claude Pro、ChatGPT Plus；偵測不到時可在設定手動填寫）。
+- **API 額度**：查詢 DeepSeek 開放平台的 API 帳戶餘額；檢查 TypeSafe（Jev）API 金鑰並列出可用模型；查詢 Poe 的點數餘額和最近用掉的點數。
 - **🔄 免費重設與 ⏰ 期限提醒**：顯示 ChatGPT「用量上限重設」、Claude「完整重設」與 Higgsfield 限時優惠的到期時間；3 天內到期紅色、7 天內橘色，分頁頂端列出最急的項目。
 - **點數換算**：Google Flow（每天 50＋每月 1,000 點）、Higgsfield（每月點數與重設日）換算成已使用比例。
 - **🌐 用量頁面**：右上角按鈕，用平常的瀏覽器一鍵開啟各家官方的用量／帳單頁面。
@@ -32,6 +32,8 @@ Chrome 136 起，[不允許外部程式控制平常使用的 Chrome 設定檔](h
 
 擴充功能只讀取 manifest.json 列出的各家網站，只和本機的程式通訊，每次讀取使用新的隨機通行碼。
 Gemini Notebook 的用量和 Google Flow 的點數會在已登入的分頁裡直接呼叫網頁自己的 API 讀取，不用點選單（token 每次即時讀取、不會儲存；讀不到才改回點選單）。
+Claude、ChatGPT、Cursor 的用量直接在已登入的分頁裡呼叫網站自己的用量 API（`/api/organizations/{組織}/usage`、`backend-api/wham/usage`、`/api/usage-summary`），不用等畫面、不用點選單；只回傳數字、重設時間和方案名稱，不回傳帳號名稱、email 或 token。API 讀不到（沒登入、網站改版）才改讀畫面。
+GitHub Copilot 讀取 `github.com/settings/copilot` 的 Usage 區塊（本期用了多少 AI Credits）。
 ChatGPT 的「用量上限重設」直接在已登入的分頁裡呼叫 ChatGPT 自己的 API（wham/rate-limit-reset-credits）讀取，token 只在網頁裡使用、不回傳也不儲存；失敗才改讀畫面。
 Antigravity：電腦有裝官方指令工具 agy 時，優先用 `agy usage --json` 讀取（不必開網頁）；沒裝或失敗才用瀏覽器。瀏覽器讀法是在網頁裡記下網頁自己收到的用量 API 回應（GetUserQuotaSummary），背景分頁也讀得到，不碰 cookie 或 token。
 Google Flow、Higgsfield（以及備用時的 Gemini Notebook）的選單會自動點開（只打開選單，不會改設定或領取優惠）；
@@ -59,7 +61,7 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 **會讀取什麼**
 
 - 你勾選的各家用量頁面上看得到的文字（例如 `claude.ai/new#settings/usage`）。
-- 部分網站改讀網頁自己會呼叫的用量資料：Gemini Notebook、Google Flow（網頁的 RPC）、ChatGPT 免費重設（`wham/rate-limit-reset-credits`）、Antigravity（記下網頁收到的 `GetUserQuotaSummary` 回應）。
+- 部分網站改讀網頁自己會呼叫的用量資料：Claude、ChatGPT、Cursor（網站的用量 API）、Gemini Notebook、Google Flow（網頁的 RPC）、ChatGPT 免費重設（`wham/rate-limit-reset-credits`）、Antigravity（記下網頁收到的 `GetUserQuotaSummary` 回應）。
 
 **不會讀取什麼**
 
@@ -104,6 +106,7 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 | 服務 | 需要的金鑰 | 顯示內容 |
 |---|---|---|
 | DeepSeek | **API 金鑰** `sk-...`（platform.deepseek.com，一般金鑰即可） | API 是否可用、總餘額、儲值／贈送餘額 |
+| Poe | **API 金鑰**（poe.com/api/keys；也可用環境變數 `POE_API_KEY`） | 剩餘點數；今天和最近 30 天用掉多少點。只呼叫 `/usage/current_balance`、`/usage/points_history`，不花費點數 |
 | TypeSafe (Jev) | **API 金鑰**（typesafe.ai 主控台；也可用環境變數 `TYPESAFE_API_KEY`） | 金鑰是否有效、可用模型；回應帶速率限制標頭時顯示已使用比例。TypeSafe 沒有查詢餘額的 API，帳單請到主控台查看。只呼叫 `GET /v1/models`，不花費額度 |
 
 右上角可設定 API 自動更新（5／15／30／60 分鐘）。
@@ -115,7 +118,7 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 1. 安裝 [Python 3.10 以上](https://www.python.org/downloads/windows/)（安裝時勾選 *Add python.exe to PATH*，並保留 *tcl/tk* 選項）。
 2. 雙擊 `run.bat`。第一次會自動建立虛擬環境並安裝套件，之後直接開啟視窗。
 3. 第一次開啟時會自動跳出「❓ 使用說明」。網頁額度照說明安裝擴充功能；
-   DeepSeek、TypeSafe 金鑰在右上角「⚙ 設定」填入後按「儲存」。
+   DeepSeek、TypeSafe、Poe 金鑰在右上角「⚙ 設定」填入後按「儲存」。
 
 ### 打包成單一 .exe
 
@@ -127,7 +130,7 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 - 金鑰存在 **Windows 認證管理員**（服務名稱 `AIQuotaMonitor`），不會寫進任何檔案。
 - 其他設定存在 `%APPDATA%\AIQuotaMonitor\config.json`。（存放位置沿用舊名 AI Quota Monitor，升級後金鑰與設定都還在。）
 - 也可以改用環境變數 `DEEPSEEK_API_KEY`（優先於認證管理員）。
-- 金鑰只會傳送到該服務的官方 API（`api.deepseek.com`、`api.typesafe.ai`）。
+- 金鑰只會傳送到該服務的官方 API（`api.deepseek.com`、`api.typesafe.ai`、`api.poe.com`）。
 
 ## 開發
 
@@ -163,6 +166,7 @@ quota_monitor/
     base.py              共用資料結構
     deepseek_provider.py
     typesafe_provider.py
+    poe_provider.py
 tests/test_providers.py
 tests/test_ranking.py
 tests/test_web_reader.py   設定 TEST_CHROMIUM_PATH 時會用真的瀏覽器測試
@@ -178,4 +182,6 @@ tests/test_ext_bridge.py   同上，會用真的 Chromium 載入擴充功能跑�
 
 [MIT](LICENSE)
 
-本專案與 Anthropic、OpenAI、xAI、Google、Microsoft、Perplexity、阿里巴巴、Moonshot AI、Higgsfield、DeepSeek、TypeSafe 無關，各商標屬於其所有人。
+Claude、ChatGPT（`wham/usage`）、Cursor、Poe 的用量 API 網址和回應欄位，參考自 [CodexBar](https://github.com/steipete/CodexBar)（MIT 授權，© Peter Steinberger）。本專案的程式是另外撰寫的，沒有使用 CodexBar 讀取 cookie、token 的做法。
+
+本專案與 Anthropic、OpenAI、xAI、Google、Microsoft、Perplexity、阿里巴巴、Moonshot AI、Higgsfield、DeepSeek、TypeSafe、Anysphere（Cursor）、GitHub、Poe 無關，各商標屬於其所有人。

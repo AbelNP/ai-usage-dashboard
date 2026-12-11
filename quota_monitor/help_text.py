@@ -3,18 +3,18 @@
 GENERAL = """\
 本程式有兩個分頁：
 
-【📊 網頁額度】Claude、ChatGPT、Grok、Gemini、Google Flow、Antigravity、Gemini Notebook、Copilot、Perplexity、Qwen、Kimi、Manus、Higgsfield 的訂閱／免費版額度
+【📊 網頁額度】Claude、ChatGPT、Grok、Gemini、Google Flow、Antigravity、Gemini Notebook、Copilot、Perplexity、Qwen、Kimi、Manus、Higgsfield、Cursor、GitHub Copilot 的訂閱／免費版額度
   透過你平常的 Chrome（沿用你已經登入的帳號）打開各家用量頁面，讀出百分比、剩餘量、重置時間。
   第一次使用前，要在 Chrome 安裝本程式附的小擴充功能（只需一次，詳見「網頁額度」分頁的說明）。
 
-【API 額度】DeepSeek 的 API 帳戶餘額、TypeSafe（Jev）的金鑰與可用模型
-  各需要一把 API 金鑰，設定方式見「DeepSeek」「TypeSafe (Jev)」分頁。
+【API 額度】DeepSeek 的 API 帳戶餘額、TypeSafe（Jev）的金鑰與可用模型、Poe 的點數餘額
+  各需要一把 API 金鑰，設定方式見「DeepSeek」「TypeSafe (Jev)」「Poe」分頁。
 
 另外，主視窗右上角的「🌐 用量頁面」按鈕會用你平常的瀏覽器打開各家官方的用量頁面，
 不讀取任何內容，可以隨時手動查看（也包含 Gemini、DeepSeek 網頁版等）。
 
 安全性：
-  • API 金鑰存在 Windows 認證管理員（服務名稱 AIQuotaMonitor），不會寫進任何檔案，只會傳送到該服務的官方 API（api.deepseek.com、api.typesafe.ai）。
+  • API 金鑰存在 Windows 認證管理員（服務名稱 AIQuotaMonitor），不會寫進任何檔案，只會傳送到該服務的官方 API（api.deepseek.com、api.typesafe.ai、api.poe.com）。
   • 擴充功能只和本機（127.0.0.1）上的本程式通訊；程式不會看到或儲存你的密碼。
 """
 
@@ -48,6 +48,10 @@ Chrome 136 起，為了安全，不允許外部程式直接控制你平常使用
   • Grok（grok.com/dashboard）：每週額度、各產品細項（例如 Grok Bot），以及右邊的加購用量（本月）和預付點數餘額。
   • Claude 的用量在設定視窗（claude.ai/new#settings/usage），1.32.0 起改開這個網址；
     「由我們為您負擔的使用量」裡的 Claude Duet 額度（已使用 US$0 / US$500、每週重設）也會列出。
+  • 1.37.0（擴充功能 1.17.0）起，Claude、ChatGPT、Cursor 先直接呼叫網站自己的用量 API（在網頁裡、沿用登入），
+    不用等畫面、不用點選單，卡片來源會寫「Chrome → 網站用量 API」、可靠度高。API 讀不到才改讀畫面，
+    卡片的「自動處理紀錄」會寫「… API 讀取失敗（原因），改讀畫面」。
+    API 網址和欄位參考開源專案 CodexBar（MIT 授權）；token 只在網頁裡即時使用，不會存下來或送出。
   • Claude、Grok 的網頁常常先畫出左邊的對話清單、用量區塊晚很多才出現：擴充功能 1.15.0 起會等到用量出現，
     還沒出現就先在背景重新載入一次（不打擾你），仍不行才短暫切到前景。
   • 健康燈號：每張卡片名稱前的圓點，綠＝正常、黃＝注意（顯示的是舊資料，或可靠度低／太久沒更新）、
@@ -70,7 +74,7 @@ Chrome 136 起，為了安全，不允許外部程式直接控制你平常使用
     並在 edge://extensions 用同樣方式安裝（「開發人員模式」在左下角）。
 
 擴充功能做什麼、不做什麼：
-  • 只能讀取 claude.ai、chatgpt.com、grok.com、account.microsoft.com、www.perplexity.ai、higgsfield.ai、gemini.google.com。
+  • 只能讀取 manifest.json 列出的 AI 網站（claude.ai、chatgpt.com、grok.com、gemini.google.com、cursor.com、github.com…）。
   • 只在你按「讀取」時動作；讀到的頁面文字只送回本機（127.0.0.1）上的本程式。
   • 每次讀取都使用新的隨機通行碼，其他網頁無法冒用；常駐連線只接受瀏覽器擴充功能連入（本機埠 47821～47823）。
   • Chrome 啟動時若提示「停用開發人員模式擴充功能」，選擇保留即可。
@@ -145,6 +149,19 @@ Gemini Notebook：
   那幾秒 Chrome 上方會出現「已開始對這個瀏覽器進行偵錯」提示列，點完會自動消失（不要按「取消」）。
   卡片的「自動處理紀錄」會寫「用 RPC 直接讀到用量」或「RPC 讀取失敗…改用點選」，可看出用了哪個方法。
   ⚠ 需要擴充功能 1.9.0 版：請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
+
+Cursor：
+  呼叫 cursor.com 自己的用量 API（/api/usage-summary）：本期方案額度已使用多少（總計、Auto 模型、指定模型）、
+  超額用量、計費週期結束（重設）時間；舊的「按次數」方案顯示本月進階模型要求次數。方案顯示 Cursor Pro／Pro+／Ultra，
+  免費帳號顯示「免費方案（Hobby）」。API 讀不到時改讀 cursor.com/dashboard 的 Usage 分頁。
+  ⚠ 需要擴充功能 1.17.0 版：請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
+
+GitHub Copilot：
+  讀取 github.com/settings/copilot（Copilot 設定）的 Usage 區塊：本期已用多少 AI Credits
+  （有上限時顯示「已使用 / 總量」和進度條；沒有上限時只顯示已使用量）。
+  方案顯示 Copilot Pro／Pro+／Max；Copilot Free、Student 顯示「免費方案」。
+  註：和「Copilot 點數」卡片（Microsoft 365 的 Copilot）是不同的服務。
+  ⚠ 需要擴充功能 1.17.0 版：請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
 
 Manus：
   讀取 manus.im「設定 → 用量與計費」：剩餘積分、其中的免費點數，以及每日刷新積分與刷新時間
@@ -246,6 +263,29 @@ PROVIDERS = {
   • TypeSafe 目前沒有提供查詢餘額、點數或帳單的 API，所以這張卡片看不到剩餘金額；
     請到 TypeSafe 主控台查看帳單與用量。
   • 本程式只呼叫「列出模型」（GET /v1/models），不會呼叫 Jev，不會花費額度。
+""",
+    },
+    "poe": {
+        "title": "Poe",
+        "links": [
+            ("開啟 Poe API 金鑰頁面", "https://poe.com/api/keys"),
+            ("Poe 訂閱與點數", "https://poe.com/settings"),
+        ],
+        "text": """\
+【必填】Poe API 金鑰
+
+  1. 登入 poe.com，打開 poe.com/api/keys（API 金鑰頁面）。
+  2. 建立或複製你的 API 金鑰（Poe 每個帳號有一把金鑰，可以重新產生）。
+  3. 本程式 →「⚙ 設定」→「Poe API」分頁 → 貼到「API 金鑰」→ 儲存。
+  （也可以改用環境變數 POE_API_KEY。）
+
+會顯示：
+  • 剩餘點數（訂閱點數＋加購點數）
+  • 今天和最近 30 天用掉多少點（從點數使用紀錄加總）
+
+注意：
+  • 查詢點數不會花費點數；本程式只呼叫 api.poe.com 的 /usage/current_balance 和 /usage/points_history。
+  • 金鑰等於你帳號的點數使用權，不要分享給別人；金鑰外洩時到 poe.com/api/keys 重新產生。
 """,
     },
 }

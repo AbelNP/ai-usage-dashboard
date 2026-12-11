@@ -103,3 +103,28 @@ async function readCaptured(tabId, cap) {
   } catch (e) { /* 分頁還沒準備好 */ }
   return "";
 }
+
+// 用量 API（sites/<網站>.js 的 usage）讀到的資料，整理成固定格式的文字區塊，交給程式的 web_reader.parse_api_block 解析。
+// 一行一筆，欄位用「｜」分開；時間用 ISO 格式（含時區），程式會轉成本機時間：
+//   百分比｜名稱｜已使用 %｜重設時間
+//   金額｜名稱｜已使用｜上限｜幣別｜重設時間
+//   數量｜名稱｜已使用｜上限（可空白）｜單位｜重設時間
+//   餘額｜名稱｜數值｜單位
+// plan：方案名稱（例如「Claude Max 5x」），單獨一行，讓程式照一般規則偵測方案。
+const API_BLOCK_BEGIN = "【用量 API】";
+const API_BLOCK_END = "【/用量 API】";
+function apiBlock(plan, rows) {
+  // 只去掉半形空白：名稱開頭的全形空白（「　└ Auto 模型」的縮排）要留著
+  const clean = (v) => (v === undefined || v === null ? "" : String(v).replace(/[｜\n\r]/g, " ").replace(/^[ \t]+|[ \t]+$/g, ""));
+  const lines = rows.filter((r) => Array.isArray(r) && r.length >= 3).map((r) => r.map(clean).join("｜"));
+  if (!lines.length) return "";
+  return [API_BLOCK_BEGIN, ...(plan ? [clean(plan)] : []), ...lines, API_BLOCK_END].join("\n");
+}
+// 各種時間格式（ISO 字串、秒、毫秒）→ ISO 字串；看不懂就回傳空字串
+function isoTime(v) {
+  if (v === undefined || v === null || v === "") return "";
+  let t;
+  if (typeof v === "number") t = new Date(v > 1e12 ? v : v * 1000);
+  else t = new Date(v);
+  return isNaN(t) ? "" : t.toISOString();
+}

@@ -11,7 +11,7 @@ A Windows desktop app (Python + tkinter) that shows how much of your AI subscrip
 ## Features
 
 - **📊 Web quotas** – reads the usage pages of your subscriptions (or free plans) through your everyday Chrome, so you stay signed in with your own accounts:
-  Claude, ChatGPT, Grok, Gemini, Antigravity, Gemini Notebook, Google Flow, Higgsfield, Copilot, Perplexity, Qwen, Kimi and Manus.
+  Claude, ChatGPT, Grok, Gemini, Antigravity, Gemini Notebook, Google Flow, Higgsfield, Copilot, Perplexity, Qwen, Kimi, Manus, Cursor and GitHub Copilot.
   - Usage bars for 5-hour / daily / weekly limits, with reset times and countdowns.
   - Detects your plan name (e.g. Claude Pro, ChatGPT Plus, Google AI Pro); you can override it in Settings.
   - Credit-based services: converts "credits left" into "used / total" (e.g. Google Flow 50 per day + 1,000 per month, Higgsfield monthly credits and reset day).
@@ -19,7 +19,7 @@ A Windows desktop app (Python + tkinter) that shows how much of your AI subscrip
   - **Higgsfield special offers** from the gift menu, with days left.
   - **⏰ Deadline alerts**: anything expiring within 3 days turns red, within 7 days orange, and a banner lists the most urgent items.
 - **🏆 Which one should I use?** – ranks every service by remaining quota and time to reset (use what resets soon first, save what is almost empty) and suggests a daily budget.
-- **API credits** – DeepSeek account balance; TypeSafe (Jev) API key check and model list.
+- **API credits** – DeepSeek account balance; TypeSafe (Jev) API key check and model list; Poe point balance and recent point usage.
 - **🌐 Usage pages** – one button opens any service's official usage or billing page in your browser.
 - **Card buttons** – Open (service home), Log in, Read, Details (raw text that was read).
 - **Health lights and diagnosis** – each card has a light (green OK, yellow stale or low-confidence, red failed, grey not read yet), and the status bar counts them. When a read fails, the card says which kind of problem it is and how to fix it:
@@ -41,6 +41,8 @@ Since Chrome 136, [external programs can no longer control your normal Chrome pr
 Notes:
 
 - The extension only talks to the local app, and every read uses a new random token.
+- Claude, ChatGPT and Cursor usage is read from each site's own usage API, called inside the signed-in tab (`/api/organizations/{org}/usage`, `backend-api/wham/usage`, `/api/usage-summary`), so the app does not wait for the page to draw or click any menu. Only numbers, reset times and the plan name are returned (no account name, email or token). If the API fails (not signed in, site changed), the page text is read as before.
+- GitHub Copilot is read from the Usage section of `github.com/settings/copilot` (AI credits used this cycle).
 - ChatGPT's free usage-limit resets are read from ChatGPT's own `wham/rate-limit-reset-credits` API inside the signed-in tab (the session token is used in the page only and never returned or stored); if that fails, the page text is used.
 - Gemini Notebook usage and Google Flow credits are read by calling the page's own RPC from inside the signed-in tab, so no menu needs to be opened. The page token is read fresh each time and never stored.
 - If the Antigravity CLI `agy` is installed, Antigravity usage is read with `agy usage --json` (no browser needed); otherwise, or if that fails, it falls back to the browser.
@@ -71,7 +73,7 @@ AI sites (signed-in tabs) ──► Chrome extension ──► local Python app 
 **What it reads**
 
 - The visible text of each usage page you enabled (for example `claude.ai/new#settings/usage`).
-- For some sites, the usage data the site's own page asks for: Gemini Notebook and Google Flow (the page's RPC), ChatGPT free resets (`wham/rate-limit-reset-credits`), Antigravity (a copy of the `GetUserQuotaSummary` response the page receives).
+- For some sites, the usage data the site's own page asks for: Claude, ChatGPT and Cursor (their usage APIs), Gemini Notebook and Google Flow (the page's RPC), ChatGPT free resets (`wham/rate-limit-reset-credits`), Antigravity (a copy of the `GetUserQuotaSummary` response the page receives).
 
 **What it does not read**
 
@@ -113,6 +115,7 @@ Under **Settings → Web reading → Reading method**, choose the dedicated prof
 | Service | Key | Shows |
 |---|---|---|
 | DeepSeek | API key `sk-...` (platform.deepseek.com) | Availability, total balance, topped-up / granted balance |
+| Poe | API key (poe.com/api/keys, or env `POE_API_KEY`) | Point balance; points used today and in the last 30 days. Only `/usage/current_balance` and `/usage/points_history` are called, so no points are spent. |
 | TypeSafe (Jev) | API key (typesafe.ai console, or env `TYPESAFE_API_KEY`) | Key validity and available models; rate-limit usage when the response includes rate-limit headers. TypeSafe has no balance API. Only `GET /v1/models` is called, so no credits are spent. |
 
 API quotas can refresh automatically every 5 / 15 / 30 / 60 minutes.
@@ -133,7 +136,7 @@ Double-click `build.bat`. The executable is written to `dist\AIUsageDashboard.ex
 
 - API keys are stored in **Windows Credential Manager** (service name `AIQuotaMonitor`), never in files. Environment variables such as `DEEPSEEK_API_KEY` also work and take precedence.
 - Other settings are saved in `%APPDATA%\AIQuotaMonitor\config.json`. (Storage locations keep the app's former name, AI Quota Monitor, so existing keys and settings carry over.)
-- API keys are sent only to each service's official API (`api.deepseek.com`, `api.typesafe.ai`).
+- API keys are sent only to each service's official API (`api.deepseek.com`, `api.typesafe.ai`, `api.poe.com`).
 - Page text that is read stays on your computer and is not saved to disk; only the card numbers are cached. See [Extension security](#extension-security-what-it-can-and-cannot-do).
 
 ## Development
@@ -168,7 +171,7 @@ quota_monitor/
     site_rules.json      versioned text rules per site (hot-patchable)
     lib/                 shared code: rules, page actions (with the no-buy safety block), RPC/API readers
     sites/<key>.js       per-site code: how each site's API response becomes text
-  providers/             API providers (DeepSeek, TypeSafe)
+  providers/             API providers (DeepSeek, TypeSafe, Poe)
 tests/                   unit tests and browser end-to-end tests
 ```
 
@@ -180,4 +183,6 @@ To add an API provider, add a module with `fetch(settings, secrets) -> ProviderR
 
 [MIT](LICENSE)
 
-This project is not affiliated with Anthropic, OpenAI, xAI, Google, Microsoft, Perplexity, Alibaba, Moonshot AI, Higgsfield, DeepSeek or TypeSafe. All trademarks belong to their owners.
+The usage API endpoints and response fields for Claude, ChatGPT (`wham/usage`), Cursor and Poe were learned from [CodexBar](https://github.com/steipete/CodexBar) (MIT License, © Peter Steinberger). The code here is written separately; CodexBar's cookie and token import is not used.
+
+This project is not affiliated with Anthropic, OpenAI, xAI, Google, Microsoft, Perplexity, Alibaba, Moonshot AI, Higgsfield, DeepSeek, TypeSafe, Anysphere (Cursor), GitHub or Poe. All trademarks belong to their owners.

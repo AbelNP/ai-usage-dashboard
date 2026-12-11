@@ -1,0 +1,332 @@
+"""網站用量 API（Claude、ChatGPT、Cursor）、Poe 點數 API、GitHub Copilot 用量頁的測試。
+
+  • 用量 API 區塊（【用量 API】…）的解析：不需要瀏覽器。
+  • Poe：用本機假伺服器模擬 api.poe.com。
+  • 設定 TEST_CHROMIUM_PATH 時：用真的 Chromium 載入擴充功能，讀本機假網站的用量 API（含沒登入時改讀畫面）。
+"""
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from quota_monitor import web_cache, web_reader  # noqa: E402
+from quota_monitor.providers import PROVIDERS, poe_provider  # noqa: E402
+from quota_monitor.sites.github_copilot import parse_github_copilot  # noqa: E402
+
+BLOCK = """【用量 API】
+Claude Max 5x
+百分比｜5 小時工作階段｜37｜2026-12-13T06:08:00Z
+百分比｜每週（所有模型）｜12.5｜
+金額｜額外用量｜3.2｜50｜USD｜
+數量｜進階模型要求｜120｜500｜次｜
+數量｜沒有上限的次數｜7｜｜次｜
+餘額｜點數餘額｜1234.5｜點
+餘額｜方案額度｜不限量｜
+奇怪的一行
+【/用量 API】
+畫面上的其他文字 99%"""
+
+
+class ApiBlockTests(unittest.TestCase):
+    def test_parse(self):
+        ms = web_reader.parse_api_block(BLOCK)
+        got = [(m.label, m.value) for m in ms]
+        self.assertEqual(got, [
+            ("5 小時工作階段（已使用）", "37%"),
+            ("每週（所有模型，已使用）", "12.5%"),
+            ("額外用量（已使用）", "US$3.20 / US$50"),
+            ("進階模型要求（已使用）", "120 / 500 次"),
+            ("沒有上限的次數（已使用）", "7 次"),
+            ("點數餘額", "1,234.50 點"),
+            ("方案額度", "不限量"),
+        ])
+        self.assertAlmostEqual(ms[0].ratio, 0.37)
+        self.assertAlmostEqual(ms[2].ratio, 0.064)
+        self.assertAlmostEqual(ms[3].ratio, 0.24)
+        self.assertIsNone(ms[4].ratio)
+        self.assertTrue(ms[0].hint.endswith(" 重設"), ms[0].hint)
+        self.assertEqual(ms[1].hint, "")
+
+    def test_same_reset_only_on_first_row(self):
+        ms = web_reader.parse_api_block("【用量 API】\n百分比｜方案額度｜60｜2027-01-01T00:00:00Z\n"
+                                        "百分比｜　└ Auto 模型｜40｜2027-01-01T00:00:00Z\n【/用量 API】")
+        self.assertTrue(ms[0].hint)
+        self.assertEqual(ms[1].hint, "")
+        self.assertEqual(ms[1].label, "　└ Auto 模型（已使用）")  # 全形空白縮排保留
+
+    def test_no_block(self):
+        self.assertIsNone(web_reader.parse_api_block("一般頁面 45%"))
+        self.assertIsNone(web_reader.api_block_lines(""))
+
+    def test_api_time_local(self):
+        t = datetime(2026, 12, 13, 6, 8, tzinfo=timezone.utc)
+        local = t.astimezone()
+        self.assertEqual(web_reader.api_time("2026-12-13T06:08:00Z"),
+                         f"{local.month}/{local.day}（{'一二三四五六日'[local.weekday()]}）{local:%H:%M}")
+        self.assertEqual(web_reader.api_time("not a date"), "")
+        self.assertEqual(web_reader.api_time(""), "")
+
+    def test_result_from_text_uses_block_only(self):
+        res = web_reader.result_from_text("Claude 訂閱", "u", "https://claude.ai/new", BLOCK,
+                                          web_reader.LOGIN_HINT_EXTENSION)
+        self.assertEqual(res.status, "ok")
+        self.assertNotIn("99%", [m.value for m in res.metrics])  # 區塊外的畫面文字不算
+        self.assertTrue(web_reader.apply_site_parser(res, "claude"))  # 不會被畫面解析蓋掉
+        self.assertEqual(res.metrics[0].value, "37%")
+        web_reader.apply_plan(res, "claude")
+        self.assertEqual((res.metrics[0].label, res.metrics[0].value), ("方案", "Claude Max 5x"))
+        res.raw["click_log"] = "v1.17.0 用用量 API 直接讀到 Claude 用量 API"
+        prov = web_cache.describe(res, "claude", "extension", True)
+        self.assertEqual(prov, {"source": "Chrome → 網站用量 API", "level": "high"})
+
+    def test_reset_hint_is_understood_by_ranking(self):
+        from quota_monitor import ranking
+        ms = web_reader.parse_api_block(BLOCK)
+        now = datetime(2026, 12, 12, 0, 0)
+        hrs = ranking.hours_until(ms[0].hint, now)
+        self.assertIsNotNone(hrs)
+        self.assertGreater(hrs, 0)
+
+
+class GithubCopilotTests(unittest.TestCase):
+    def test_used_of_total(self):
+        text = "Copilot Pro\nUsage\nUsage this cycle\n450 / 1,000 AI credits used\nResets on Jan 1\nFeatures"
+        ms = parse_github_copilot(text)
+        self.assertEqual((ms[0].label, ms[0].value), ("AI Credits（已使用）", "450 / 1,000"))
+        self.assertAlmostEqual(ms[0].ratio, 0.45)
+        self.assertEqual(ms[0].hint, "Resets on Jan 1")
+        self.assertEqual(web_reader.detect_plan("github_copilot", text), "Copilot Pro")
+        self.assertNotIn("Resets on Jan 1", [m.label for m in ms])  # 不重複列出重設時間
+
+    def test_used_only_split_lines(self):
+        ms = parse_github_copilot("Usage this cycle\n100\nAI credits used\nOther")
+        self.assertEqual((ms[0].label, ms[0].value), ("AI Credits（已使用）", "100 點"))
+        self.assertIsNone(ms[0].ratio)
+
+    def test_free_plan_name(self):
+        self.assertEqual(web_reader.detect_plan("github_copilot", "Copilot Free"), "免費方案（Copilot Free）")
+
+
+# ---- Poe：假的 api.poe.com ----
+NOW_MS = int(datetime.now(timezone.utc).timestamp() * 1000)
+
+
+class PoeHandler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _json(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.headers.get("Authorization") != "Bearer poe-key":
+            return self._json(401, {"error": "bad key"})
+        u = urlparse(self.path)
+        if u.path == "/usage/current_balance":
+            return self._json(200, {"current_point_balance": 12345})
+        if u.path == "/usage/points_history":
+            q = parse_qs(u.query)
+            if "starting_after" not in q:
+                return self._json(200, {"data": [
+                    {"creation_time": NOW_MS * 1000, "cost_points": 100, "query_id": "a"},   # 微秒
+                    {"creation_time": NOW_MS - 3 * 86400_000, "cost_points": 50, "query_id": "b"},  # 毫秒
+                ], "has_more": True})
+            return self._json(200, {"data": [
+                {"creation_time": (NOW_MS - 40 * 86400_000) / 1000, "cost_points": 999, "query_id": "c"},  # 30 天前
+            ], "has_more": False})
+        return self._json(404, {})
+
+
+class PoeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("NO_PROXY", "127.0.0.1")
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), PoeHandler)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.old = poe_provider.BASE
+        poe_provider.BASE = f"http://127.0.0.1:{cls.srv.server_port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        poe_provider.BASE = cls.old
+        cls.srv.shutdown()
+
+    def test_in_providers(self):
+        self.assertIn("poe", PROVIDERS)
+
+    def test_balance_and_history(self):
+        res = poe_provider.fetch({}, {"api_key": "poe-key"})
+        self.assertEqual(res.status, "ok", res.errors)
+        got = {m.label: m.value for m in res.metrics}
+        self.assertEqual(got["剩餘點數"], "12,345 點")
+        self.assertEqual(got["今天用掉"], "100 點")
+        self.assertEqual(got["最近 30 天用掉"], "150 點")  # 40 天前的不算
+
+    def test_bad_and_missing_key(self):
+        res = poe_provider.fetch({}, {"api_key": "wrong"})
+        self.assertEqual(res.status, "error")
+        self.assertIn("401", res.errors[0])
+        self.assertEqual(poe_provider.fetch({}, {}).status, "empty")
+
+
+# ---- 真的 Chromium＋擴充功能：本機假網站提供 Claude／ChatGPT／Cursor 的用量 API ----
+ORG = "11111111-2222-3333-4444-555555555555"
+CLAUDE_USAGE = {
+    "five_hour": {"utilization": 37, "resets_at": "2026-12-13T06:08:00.000000+00:00"},
+    "seven_day": {"utilization": 12, "resets_at": "2026-12-16T01:00:00Z"},
+    "seven_day_opus": None,
+    "seven_day_sonnet": {"utilization": 5, "resets_at": "2026-12-16T01:00:00Z"},
+    "extra_usage": {"is_enabled": True, "monthly_limit": 5000, "used_credits": 320, "currency": "USD"},
+}
+WHAM_USAGE = {
+    "plan_type": "plus",
+    "email": "someone@example.com",
+    "rate_limit": {"primary_window": {"used_percent": 42, "limit_window_seconds": 18000, "reset_at": 1797138480},
+                   "secondary_window": {"used_percent": 18, "limit_window_seconds": 604800, "reset_after_seconds": 3600}},
+    "credits": {"has_credits": True, "unlimited": False, "balance": 25.5},
+}
+CURSOR_SUMMARY = {
+    "billingCycleStart": "2026-12-01T00:00:00.000Z", "billingCycleEnd": "2027-01-01T00:00:00.000Z",
+    "membershipType": "pro",
+    "individualUsage": {"plan": {"enabled": True, "used": 1200, "limit": 2000, "totalPercentUsed": 60,
+                                 "autoPercentUsed": 40, "apiPercentUsed": 80},
+                        "onDemand": {"enabled": True, "used": 250, "limit": 1000}},
+}
+PAGE = "<html><head><title>{t}</title></head><body><h1>{t}</h1><p>畫面上沒有用量數字</p></body></html>"
+
+
+class UsageApiHandler(BaseHTTPRequestHandler):
+    logged_in = True
+
+    def log_message(self, *a):
+        pass
+
+    def _send(self, status, body, ctype="application/json"):
+        data = (body if isinstance(body, str) else json.dumps(body)).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", ctype + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        if u.path in ("/claude-page", "/chatgpt-page", "/cursor-page"):
+            return self._send(200, PAGE.format(t=u.path.strip("/")), "text/html")
+        if not self.logged_in:
+            return self._send(401, {"error": "not logged in"})
+        bearer = self.headers.get("Authorization") == "Bearer test-chatgpt-token"
+        routes = {
+            "/api/organizations": [{"uuid": "api-only", "name": "Console", "capabilities": ["api"]},
+                                   {"uuid": ORG, "name": "Alex's Org", "capabilities": ["chat", "claude_max"],
+                                    "rate_limit_tier": "default_claude_max_5x"}],
+            f"/api/organizations/{ORG}/usage": CLAUDE_USAGE,
+            "/api/auth/session": {"accessToken": "test-chatgpt-token", "user": {"email": "someone@example.com"}},
+            "/backend-api/wham/usage": WHAM_USAGE if bearer else None,
+            "/backend-api/wham/rate-limit-reset-credits": {"available_count": 1, "credits": [
+                {"status": "available", "title": "完整重置（每週 + 5 小時）", "description": "免費",
+                 "expires_at": "2026-12-20T04:00:00Z", "is_supported_by_plan": True}]} if bearer else None,
+            "/api/usage-summary": CURSOR_SUMMARY,
+        }
+        body = routes.get(u.path)
+        if body is None:
+            return self._send(404, {"error": "not found"})
+        self._send(200, body)
+
+
+@unittest.skipUnless(os.environ.get("TEST_CHROMIUM_PATH"), "未設定 TEST_CHROMIUM_PATH")
+class RealUsageApiTests(unittest.TestCase):
+    def _read(self, logged_in):
+        from playwright.sync_api import sync_playwright
+
+        from quota_monitor import ext_bridge
+        from test_ext_bridge import Collector
+
+        handler = type("H", (UsageApiHandler,), {"logged_in": logged_in})
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_port}"
+        sites = [("claude", "Claude 訂閱", base + "/claude-page"),
+                 ("chatgpt", "ChatGPT", base + "/chatgpt-page"),
+                 ("cursor", "Cursor", base + "/cursor-page")]
+        ext = str(ext_bridge.bundled_extension_dir())
+        c = Collector()
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                tempfile.mkdtemp(), executable_path=os.environ["TEST_CHROMIUM_PATH"], headless=False,
+                args=[f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
+            try:
+                keep = ctx.pages[0] if ctx.pages else ctx.new_page()
+                if not ctx.service_workers:
+                    ctx.wait_for_event("serviceworker", timeout=15_000)
+                bridge = ext_bridge.Bridge(opener=lambda u: ctx.new_page().goto(u), ports=())
+                bridge.start(sites, "chrome", c.on_result, c.on_done)
+                for _ in range(160):
+                    if c.done.is_set():
+                        break
+                    keep.wait_for_timeout(500)
+                bridge.shutdown()
+            finally:
+                ctx.close()
+                srv.shutdown()
+        self.assertTrue(c.done.is_set(), "擴充功能沒有完成")
+        return c.results
+
+    def test_usage_apis(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        results = self._read(True)
+        for key, res in results.items():
+            text = res.raw.get("page_text", "")
+            self.assertIn("用用量 API 直接讀到", res.raw.get("click_log", ""), (key, res.raw.get("click_log")))
+            for secret in ("test-chatgpt-token", "someone@example.com", "Alex", ORG, "api-only"):
+                self.assertNotIn(secret, text, key)  # token、帳號、組織名稱都不回傳
+            web_reader.apply_site_parser(res, key)
+            web_reader.apply_plan(res, key)
+            web_reader.apply_free_resets(res)
+
+        claude = [(m.label, m.value) for m in results["claude"].metrics]
+        self.assertEqual(claude[:5], [("方案", "Claude Max 5x"), ("5 小時工作階段（已使用）", "37%"),
+                                      ("每週（所有模型，已使用）", "12%"), ("每週（Sonnet，已使用）", "5%"),
+                                      ("額外用量（已使用）", "US$3.20 / US$50")])
+        self.assertTrue(results["claude"].metrics[1].hint.endswith("重設"))
+
+        chatgpt = [(m.label, m.value) for m in results["chatgpt"].metrics]
+        self.assertEqual(chatgpt[:4], [("方案", "ChatGPT Plus"), ("5 小時上限（已使用）", "42%"),
+                                       ("每週上限（已使用）", "18%"), ("點數餘額", "25.50 點")])
+        self.assertIn(("🔄 免費重設", "可用 1 次"), chatgpt)
+        self.assertTrue(results["chatgpt"].metrics[2].hint.endswith("重設"))  # reset_after_seconds 也換算成時間
+
+        cursor = [(m.label, m.value) for m in results["cursor"].metrics]
+        self.assertEqual(cursor, [("方案", "Cursor Pro"), ("方案額度（已使用）", "60%"),
+                                  ("　└ Auto 模型（已使用）", "40%"), ("　└ 指定模型（已使用）", "80%"),
+                                  ("超額用量（已使用）", "US$2.50 / US$10")])
+        from quota_monitor import ranking
+        r = ranking.rank_one("cursor", "Cursor", results["cursor"])
+        self.assertAlmostEqual(r.remaining, 0.4)  # 看方案總額度，不看細項或超額用量
+
+    def test_falls_back_to_page_when_not_logged_in(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        results = self._read(False)
+        for key, res in results.items():
+            log = res.raw.get("click_log", "")
+            self.assertIn("API 讀取失敗", log, (key, log))
+            self.assertIn("改讀畫面", log, key)
+            self.assertNotIn("【用量 API】", res.raw.get("page_text", ""), key)
+            self.assertIn(key, res.raw.get("page_text", ""))  # 照原本的方式讀到畫面文字
+
+
+if __name__ == "__main__":
+    unittest.main()

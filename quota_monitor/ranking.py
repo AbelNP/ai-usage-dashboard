@@ -26,6 +26,7 @@ MD_ZH_RE = re.compile(r"(\d{1,2})月(\d{1,2})日\s*(上午|下午|中午|晚上|
 WEEKDAY_RE = re.compile(r"(?:星期|週|周)([一二三四五六日天])\s*(上午|下午|中午|晚上|凌晨)?\s*(\d{1,2}):(\d{2})")
 TIME_RE = re.compile(r"(上午|下午|中午|晚上|凌晨)?\s*(\d{1,2}):(\d{2})")
 WEEKDAYS = "一二三四五六日"
+EXTRA_SPEND_RE = re.compile(r"^(額外用量|超額用量)")
 
 
 def _hour24(period: Optional[str], hour: int) -> int:
@@ -130,7 +131,9 @@ def rank_one(key: str, name: str, res: Optional[ProviderResult], now: Optional[d
     if res is None or (res.errors and not res.metrics):
         return Rank(key, name, "未讀取", None, "", None, "尚未讀取或讀取失敗，按「讀取」後再看。", -1.0)
     metrics = res.metrics
-    limits = [(i, m) for i, m in enumerate(metrics) if m.ratio is not None and m.label != "方案"]
+    # 細項（「　└ Auto 模型」）和付費加購（額外用量、超額用量）不算：要看的是方案本身的額度
+    limits = [(i, m) for i, m in enumerate(metrics) if m.ratio is not None and m.label != "方案"
+              and not m.label.lstrip().startswith("└") and not EXTRA_SPEND_RE.search(m.label)]
     if limits:
         # ratio 的意思看 higher_is_better：False＝已使用比例；True＝剩餘比例（例如 Higgsfield 的點數池 74%）
         used = lambda m: (1.0 - float(m.ratio)) if m.higher_is_better else float(m.ratio)  # noqa: E731

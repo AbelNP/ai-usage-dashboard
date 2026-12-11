@@ -8,7 +8,7 @@
 - upgrade_means_free：頁面有「升級」按鈕就代表是免費方案（例如 Qwen）
 
 共用的文字解析、日期／倒數解析、點數處理留在 web_reader.py。
-擴充功能裡各網站的讀法（RPC、API、點開選單）在 chrome_extension/background.js。
+擴充功能裡各網站的讀法（RPC、用量 API、點開選單）在 chrome_extension/sites/<網站>.js。
 """
 from __future__ import annotations
 
@@ -34,15 +34,16 @@ class SiteAdapter:
 
 # 主畫面卡片的預設順序
 ORDER = ("claude", "chatgpt", "grok", "gemini", "antigravity", "notebook", "flow",
-         "higgsfield", "copilot", "perplexity", "qwen", "kimi", "manus")
+         "higgsfield", "copilot", "perplexity", "qwen", "kimi", "manus", "cursor", "github_copilot")
 
 
 # 用一般的 import（不要用 importlib 依名稱載入）：PyInstaller 打包時才找得到這些檔案。
 # 放在最後面：各網站檔案會用到上面的 SiteAdapter、PLAN_SUFFIX。
-from . import (antigravity, chatgpt, claude, copilot, flow, gemini, grok, higgsfield,  # noqa: E402
-               kimi, manus, notebook, perplexity, qwen)
+from . import (antigravity, chatgpt, claude, copilot, cursor, flow, gemini, github_copilot,  # noqa: E402
+               grok, higgsfield, kimi, manus, notebook, perplexity, qwen)
 
 _MODULES = {m.ADAPTER.key: m for m in (claude, chatgpt, grok, gemini, antigravity, notebook, flow,
-                                         higgsfield, copilot, perplexity, qwen, kimi, manus)}
+                                         higgsfield, copilot, perplexity, qwen, kimi, manus, cursor,
+                                         github_copilot)}
 assert set(_MODULES) == set(ORDER), "sites/ 的檔案和 ORDER 對不起來"
 ADAPTERS: dict[str, SiteAdapter] = {key: _MODULES[key].ADAPTER for key in ORDER}
