@@ -437,7 +437,7 @@ PLAN_PATTERNS: dict[str, list[tuple[re.Pattern, Callable[[re.Match], str]]]] = {
          lambda m: "Qwen " + m.group(1).title()),
     ],
     "manus": [
-        (re.compile(r"^(free|免費|免费)$", re.I), lambda m: "免費方案"),
+        (re.compile(r"^(free|free plan|免費|免费|免費計畫|免費方案|免费计划|免费方案)$", re.I), lambda m: "免費方案"),
         (re.compile(r"^(?:manus\s+)?(basic|starter|plus|pro|team|ultra)" + _PLAN_SUFFIX + "$", re.I),
          lambda m: "Manus " + m.group(1).title()),
     ],
@@ -565,6 +565,10 @@ MANUS_LABELS = (
     (re.compile(r"^(?:每日刷新積分|每日刷新积分|daily (?:refresh )?credits?)$", re.I), "每日刷新積分"),
     (re.compile(r"^(?:附加積分|加購積分|额外积分|add-?on credits?|purchased credits?)$", re.I), "加購積分"),
 )
+# 首頁左下角：「免費計畫／升級／1,247」（方案名稱、升級按鈕、剩餘積分）
+MANUS_HOME_PLAN_RE = re.compile(r"^(?:免費計畫|免費方案|免费计划|免费方案|免費|免费|free(?: plan)?|"
+                                r"(?:manus\s+)?(?:basic|starter|plus|pro|team|ultra)(?:\s+(?:plan|計畫|方案))?)$", re.I)
+MANUS_UPGRADE_RE = re.compile(r"^(?:升級|升级|upgrade)$", re.I)
 MANUS_NUM_RE = re.compile(r"^(\d[\d,]*)(?:\s*/\s*(\d[\d,]*))?$")
 MANUS_REFRESH_RE = re.compile(r"(?=.*(?:刷新|重設|重置|refresh))(?=.*(?:每天|每日|daily|every day))(?:.*?(\d{1,2}:\d{2}))?", re.I)
 
@@ -597,6 +601,21 @@ def parse_manus(text: str) -> list[Metric]:
                     seen.add(label)
                     break
             break
+    if "剩餘積分" not in seen:
+        # 沒打開「用量與計費」：改讀首頁左下角方案名稱下面的數字
+        for i, line in enumerate(lines):
+            if not MANUS_HOME_PLAN_RE.match(line):
+                continue
+            for nxt in lines[i + 1:i + 3]:
+                if MANUS_UPGRADE_RE.match(nxt):
+                    continue
+                if (nm := MANUS_NUM_RE.match(nxt)) and not nm.group(2):
+                    out.insert(0, Metric("剩餘積分", f"{nm.group(1)} 點",
+                                         hint="首頁只顯示剩餘積分；每日刷新積分在「用量與計費」裡"))
+                    seen.add("剩餘積分")
+                break
+            if "剩餘積分" in seen:
+                break
     return out
 
 

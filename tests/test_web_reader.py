@@ -520,7 +520,7 @@ class ExtractTests(unittest.TestCase):
         self.assertAlmostEqual(res.metrics[4].ratio, 0.3)
 
     def test_manus(self):
-        text = ("abel\n個人版\n用量與計費\n任務\n網站與遊戲\n電腦\n電話\n免費\n升級\n積分\n1,000\n免費點數\n1,000\n"
+        text = ("Alex\n個人版\n用量與計費\n任務\n網站與遊戲\n電腦\n電話\n免費\n升級\n積分\n1,000\n免費點數\n1,000\n"
                 "每日刷新積分\n300\n每天 16:00 刷新為 300\n積分歷史")
         url = "https://manus.im/app"
         res = web_reader.result_from_text("Manus", url, url, text)
@@ -530,6 +530,14 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual(got, [("方案", "免費方案"), ("剩餘積分", "1,000 點"), ("其中免費點數", "1,000 點"),
                                ("每日刷新積分", "300 點（每天 16:00）")])
         self.assertFalse([n for n in res.notes if "沒有顯示" in n])
+        # 首頁（沒打開用量與計費）：左下角「免費計畫／升級／1,247」
+        home = ("新建任務\nCtrl+⇧+O\n資料庫\n任務\n請介紹某工具\n1\n賺取 2,500 點數\n每邀請一位好友\nAlex Chen\n"
+                "Manus 2.0 Lite\n免費計畫\n升級\n1,247\n72 小時內每天可獲得 1 份免費簡報\n34\n:\n05\n:\n32\n我能為你做什麼？")
+        res = web_reader.result_from_text("Manus", url, url, home)
+        web_reader.apply_site_parser(res, "manus")
+        web_reader.apply_plan(res, "manus")
+        got = [(m.label, m.value) for m in res.metrics]
+        self.assertEqual(got, [("方案", "免費方案"), ("剩餘積分", "1,247 點")])
         en = "Free\nUpgrade\nCredits\n2,350\nFree credits\n350\nDaily refresh credits\n300\nRefreshes to 300 at 16:00 every day"
         res = web_reader.result_from_text("Manus", url, url, en)
         web_reader.apply_site_parser(res, "manus")
