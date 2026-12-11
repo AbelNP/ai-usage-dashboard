@@ -371,7 +371,7 @@ class Bridge:
             log = str(data.get("click_log") or "")[:300]
             if log:
                 res.raw["click_log"] = log
-                if not any(m.ratio is not None for m in res.metrics):
+                if not any(m.label != "方案" for m in res.metrics):
                     res.notes.append("自動處理紀錄（讀不到用量時請截圖給開發者）：" + log)
             if data.get("extra_text"):
                 res.raw["extra_text"] = str(data["extra_text"])[:50_000]

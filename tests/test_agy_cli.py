@@ -42,7 +42,7 @@ class AgyParseTests(unittest.TestCase):
         # 沒有說明文字時用 reset_time 算出剩餘時間
         self.assertEqual(got["Claude／GPT・5 小時（已使用）"], ("50%", "2 小時 30 分鐘 後完全恢復"))
         self.assertEqual(res.raw["source"], "agy usage --json")
-        self.assertTrue(any("agy usage --json" in n for n in res.notes))
+        self.assertEqual(res.raw["source"], "agy usage --json")  # 來源列會顯示，不另外寫說明
         self.assertFalse(res.errors)
 
     def test_bad_output(self):

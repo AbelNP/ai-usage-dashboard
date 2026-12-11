@@ -52,6 +52,39 @@ def enable_hi_dpi() -> None:
 
 # ---------------------------------------------------------------- 卡片
 
+class Tooltip:
+    """滑鼠停在元件上時顯示的小說明框；text 可以是字串或回傳字串的函式。"""
+
+    def __init__(self, widget, text):
+        self.widget, self.text, self.tip, self._job = widget, text, None, None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+
+    def _schedule(self, _e=None):
+        self._job = self.widget.after(450, self._show)
+
+    def _show(self):
+        text = self.text() if callable(self.text) else self.text
+        if not text or self.tip:
+            return
+        x = self.widget.winfo_rootx() + 8
+        y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
+        self.tip = tk.Toplevel(self.widget)
+        self.tip.wm_overrideredirect(True)
+        self.tip.wm_geometry(f"+{x}+{y}")
+        tk.Label(self.tip, text=text, justify="left", background="#FFFFE8", foreground="#202124",
+                 relief="solid", borderwidth=1, padx=6, pady=4, wraplength=360).pack()
+
+    def _hide(self, _e=None):
+        if self._job:
+            self.widget.after_cancel(self._job)
+            self._job = None
+        if self.tip:
+            self.tip.destroy()
+            self.tip = None
+
+
 class ProviderCard(ttk.Frame):
     def __init__(self, master, key: str, on_refresh, font: str, name: str | None = None,
                  color: str | None = None, extra_buttons=(), refresh_text: str = "⟳",
@@ -67,38 +100,36 @@ class ProviderCard(ttk.Frame):
 
         head = ttk.Frame(self, style="Inner.TFrame")
         head.pack(fill="x")
-        tk.Frame(head, bg=color, width=6, height=26).pack(side="left", padx=(0, 8))
+        tk.Frame(head, bg=color, width=5, height=24).pack(side="left", padx=(0, 7))
         # 健康燈號：綠＝正常、黃＝注意（舊資料／可靠度低）、紅＝異常（讀不到）、灰＝還沒讀
         self.lamp = tk.Canvas(head, width=14, height=14, bg="#FFFFFF", highlightthickness=0)
         self.lamp.pack(side="left", padx=(0, 6))
         self._lamp_dot = self.lamp.create_oval(2, 2, 12, 12, fill=diagnose.HEALTH["idle"][0], outline="")
         self.health = "idle"
+        # 小圖示按鈕放在標題同一行（由右往左排，先排按鈕：卡片窄時被截的是名稱，不是按鈕）；滑鼠停在上面會顯示說明
+        buttons = [("⋯", "詳細：讀到的原始資料、診斷", self.show_details),
+                   ("⟳", "讀取" if is_web else "重新查詢", lambda: on_refresh(key))]
+        buttons += [(icon, tip, cmd) for icon, tip, cmd in extra_buttons]
+        for icon, tip, cmd in buttons:
+            b = ttk.Button(head, text=icon, width=2, style="Icon.TButton", command=cmd)
+            b.pack(side="right", padx=(2, 0))
+            Tooltip(b, tip)
+        Tooltip(self.lamp, lambda: "健康：" + diagnose.HEALTH[self.health][1]
+                + "（綠＝正常、黃＝舊資料或可靠度低、紅＝讀不到、灰＝還沒讀）")
         ttk.Label(head, text=name, style="CardTitle.TLabel").pack(side="left")
-        self.status = ttk.Label(head, text="", style="Card.TLabel")
-        self.status.pack(side="left", padx=10)
-        # 網頁卡片比較窄：按鈕放在標題下面一行
-        btns = head
-        if is_web:
-            btns = ttk.Frame(self, style="Inner.TFrame")
-            btns.pack(fill="x", pady=(6, 0))
-        ttk.Button(btns, text="詳細", width=5, command=self.show_details).pack(side="right")
-        ttk.Button(btns, text=refresh_text, width=3 if refresh_text == "⟳" else 5,
-                   command=lambda: on_refresh(key)).pack(side="right", padx=4)
-        for text, cmd in extra_buttons:
-            ttk.Button(btns, text=text, width=5, command=cmd).pack(side="right")
+        self.status = ttk.Label(head, text="", style="CardStatus.TLabel")
+        self.status.pack(side="left", padx=(6, 0))
 
-        ttk.Separator(self).pack(fill="x", pady=8)
+        ttk.Separator(self).pack(fill="x", pady=(8, 6))
         self.body = ttk.Frame(self, style="Inner.TFrame")
         self.body.pack(fill="both", expand=True)
         self.footer = ttk.Label(self, text="", style="Note.TLabel", wraplength=320, justify="left")
         self.footer.pack(fill="x", pady=(8, 0))
-        # 資料來源／可靠度／更新時間／狀態：讓人知道這張卡片的數字有多可信
-        self.prov = ttk.Frame(self, style="Inner.TFrame")
-        self.prov.pack(fill="x", pady=(6, 0))
-        self.prov_text = ttk.Label(self.prov, text="", style="Note.TLabel", justify="left", wraplength=320)
-        self.prov_text.pack(anchor="w")
-        self.prov_state = ttk.Label(self.prov, text="", style="Note.TLabel")
-        self.prov_state.pack(anchor="w")
+        # 資料來源・可靠度・更新時間：一行；完整說明在滑鼠提示（讓人知道這張卡片的數字有多可信）
+        self.prov_text = ttk.Label(self, text="", style="Note.TLabel", justify="left", wraplength=320)
+        self.prov_text.pack(fill="x", pady=(6, 0))
+        self._prov_tip = ""
+        Tooltip(self.prov_text, lambda: self._prov_tip)
         self.time_label = ttk.Label(self, text="", style="Note.TLabel")
         self.time_label.pack(anchor="e")
         self.bind("<Configure>", self._rewrap)
@@ -117,7 +148,7 @@ class ProviderCard(ttk.Frame):
 
     def set_status(self, status: str) -> None:
         text, color = STATUS_TEXT[status]
-        self.status.configure(text=text, foreground=color)
+        self.status.configure(text=text.lstrip("● "), foreground=color)  # 圓點只留健康燈號那一個
 
     def set_loading(self) -> None:
         self.set_status("loading")
@@ -176,7 +207,7 @@ class ProviderCard(ttk.Frame):
         if res.status == "empty" and not self.is_web:
             notes.append("不知道怎麼取得金鑰？按右上角「❓ 使用說明」。")
         self.footer.configure(text="\n".join("ℹ\u00a0" + n for n in notes))
-        self.time_label.configure(text="" if self.is_web else "更新於 " + res.fetched_at.strftime("%Y-%m-%d %H:%M:%S"))
+        self.time_label.configure(text="")  # 更新時間已經寫在最下面的來源列
         self.refresh_age()
 
     def refresh_age(self) -> None:
@@ -185,25 +216,26 @@ class ProviderCard(ttk.Frame):
         if res is None:
             return
         self.set_health(diagnose.health(res, self.is_web, stale=self.is_web and web_cache.state(res)[0].startswith("Stale")))
+        age = web_cache.age_text(res.fetched_at)
+        when = res.fetched_at.strftime("%m-%d %H:%M")
         if not self.is_web:
-            self.prov_text.configure(text="來源：官方 API　可靠度：高")
-            self.prov_state.configure(text="")
+            self.prov_text.configure(text=f"官方 API・可靠度高・{age}", foreground="#5F6368")
+            self._prov_tip = f"來源：官方 API\n可靠度：高\n更新：{age}（{when}）"
             return
         prov = res.raw.get("provenance", {}) if isinstance(res.raw, dict) else {}
         if not prov:
             self.prov_text.configure(text="")
-            self.prov_state.configure(text="")
+            self._prov_tip = ""
             return
         level = prov.get("level", "low")
         why = {"high": "網站 API 資料", "medium": "專用解析", "low": "通用擷取，改版可能讀錯"}[level]
-        lines = [("來源：快取（" + prov.get("source", "") + "）") if prov.get("cached")
-                 else "來源：" + prov.get("source", ""),
-                 f"可靠度：{web_cache.LEVELS[level]}（{why}）",
-                 f"更新：{web_cache.age_text(res.fetched_at)}（{res.fetched_at.strftime('%m-%d %H:%M')}）"]
-        self.prov_text.configure(text="\n".join(lines))
-        text, color = web_cache.state(res)
-        lamp = diagnose.HEALTH[self.health][1]
-        self.prov_state.configure(text=f"● {lamp}　" + text, foreground=color)
+        state, color = web_cache.state(res)
+        stale = state.startswith("Stale")
+        source = ("快取：" if prov.get("cached") else "") + prov.get("source", "")
+        line = f"{source}・可靠度{web_cache.LEVELS[level]}・{age}" + ("・舊資料" if stale else "")
+        self.prov_text.configure(text=line, foreground=color if stale or res.errors else "#5F6368")
+        self._prov_tip = (f"來源：{source}\n可靠度：{web_cache.LEVELS[level]}（{why}）\n"
+                          f"更新：{age}（{when}）\n狀態：{state}\n健康：{diagnose.HEALTH[self.health][1]}")
 
     def _add_donut(self, row: int, m: Metric) -> int:
         """用量分配：甜甜圈圖＋圖例。m.ratio 有值時，圖中間是總共已使用，灰色是未使用。"""
@@ -690,13 +722,19 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(f"AI Usage Dashboard v{__version__}")
-        self.geometry("1360x880")
-        self.minsize(1000, 520)
+        self.web_cols = 4
+        self.minsize(760, 520)
         self.configure(bg="#F1F3F4")
         self.font = pick_font()
         self._setup_style()
 
         self.settings = config.load_settings()
+        self.geometry(self._safe_geometry(self.settings.get("window_geometry")))  # 記住上次的視窗大小與位置
+        if self.settings.get("window_zoomed"):
+            try:
+                self.state("zoomed")
+            except tk.TclError:
+                pass
         self.results: queue.Queue = queue.Queue()
         self.executor = ThreadPoolExecutor(max_workers=3)
         self.pending: set[str] = set()
@@ -782,7 +820,9 @@ class App(tk.Tk):
         s.configure("Card.TFrame", background="#FFFFFF", relief="solid", borderwidth=1)
         s.configure("Inner.TFrame", background="#FFFFFF", relief="flat", borderwidth=0)
         s.configure("Card.TLabel", background="#FFFFFF")
-        s.configure("CardTitle.TLabel", background="#FFFFFF", font=(f, 14, "bold"))
+        s.configure("CardTitle.TLabel", background="#FFFFFF", font=(f, 12, "bold"))
+        s.configure("CardStatus.TLabel", background="#FFFFFF", font=(f, 9))
+        s.configure("Icon.TButton", padding=(0, 1))
         s.configure("Value.TLabel", background="#FFFFFF", font=(f, 10, "bold"))
         s.configure("Note.TLabel", background="#FFFFFF", foreground="#5F6368", font=(f, 9))
         s.configure("Error.TLabel", background="#FFFFFF", foreground="#D93025", font=(f, 9))
@@ -794,6 +834,11 @@ class App(tk.Tk):
         s.configure("UrgentBanner.TLabel", background="#FCE8E6", foreground="#C5221F", font=(f, 9, "bold"))
         s.configure("SoonBanner.TLabel", background="#FEF7E0", foreground="#B06000", font=(f, 9, "bold"))
         s.configure("Fix.TLabel", background="#FFF8F7", foreground="#3C4043", font=(f, 9))
+        s.configure("Overview.TFrame", background="#F1F3F4")
+        s.configure("OverviewCell.TFrame", background="#FFFFFF", relief="solid", borderwidth=1)
+        s.configure("OverviewName.TLabel", background="#FFFFFF", font=(f, 9, "bold"))
+        s.configure("OverviewValue.TLabel", background="#FFFFFF", font=(f, 9, "bold"))
+        s.configure("OverviewSub.TLabel", background="#FFFFFF", foreground="#5F6368", font=(f, 8))
         s.configure("Deadline.TLabel", background="#FCE8E6", foreground="#C5221F", font=(f, 10, "bold"))
         s.configure("Status.TLabel", background="#E8EAED", foreground="#3C4043", font=(f, 9))
         for name, color in (("Green", "#34A853"), ("Amber", "#FBBC04"), ("Red", "#EA4335")):
@@ -922,6 +967,8 @@ class App(tk.Tk):
         # 所有卡片中快到期的免費重設／限時優惠（有才顯示）
         self.deadline_bar = ttk.Label(tab, style="Deadline.TLabel", padding=(12, 5), text="")
         self._deadline_anchor = bar
+        # 總覽列：每個服務一格（名稱、剩餘額度小進度條、重設時間），依建議優先順序排；點一下跳到那張卡片
+        self.overview = ttk.Frame(tab, style="Overview.TFrame", padding=(8, 6))
         # 卡片內容多寡不一：放在可捲動的區域，每張卡片保持完整高度
         outer = ttk.Frame(tab, style="Bg.TFrame")
         outer.pack(fill="both", expand=True)
@@ -933,7 +980,18 @@ class App(tk.Tk):
         grid = ttk.Frame(canvas, padding=(4, 0, 4, 0), style="Bg.TFrame")
         win = canvas.create_window((0, 0), window=grid, anchor="nw")
         grid.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win, width=e.width))
+        def on_resize(e):
+            canvas.itemconfigure(win, width=e.width)
+            # 欄數跟著視窗寬度變：每張卡片至少約 300 點寬（依螢幕縮放比例換算）
+            scale = max(1.0, self.winfo_fpixels("1i") / 96)
+            cols = max(1, min(6, int(e.width // (300 * scale))))
+            if cols != self.web_cols:
+                self.web_cols = cols
+                self._layout_web_cards()
+                if self.overview.winfo_ismapped():
+                    self._update_overview()
+
+        canvas.bind("<Configure>", on_resize)
 
         def wheel(event):
             if canvas.yview() == (0.0, 1.0):
@@ -954,35 +1012,35 @@ class App(tk.Tk):
         outer.bind("<Leave>", unbind_wheel)
         self.web_canvas = canvas
         self.web_grid = grid
+        self._web_outer = outer
         for key, site in web_reader.DEFAULT_SITES.items():
             card = ProviderCard(grid, key, lambda k: self.read_web([k]), self.font,
                                 name=site["name"], color=site["color"], refresh_text="讀取",
-                                # 按鈕由右往左排：清單順序和畫面相反（畫面：開啟、登入、讀取、詳細）
-                                extra_buttons=[("登入", lambda k=key: self.open_web_login(k)),
-                                               ("開啟", lambda k=key: self.open_web_home(k))],
+                                # 按鈕由右往左排（畫面：↗ 開啟、🔑 登入、⟳ 讀取、⋯ 詳細）
+                                extra_buttons=[("🔑", "登入：用你平常的瀏覽器打開網站登入",
+                                                lambda k=key: self.open_web_login(k)),
+                                               ("↗", "開啟：在瀏覽器打開這個服務",
+                                                lambda k=key: self.open_web_home(k))],
                                 is_web=True)
             card.footer.configure(text="ℹ 尚未讀取。")
             self.web_cards[key] = card
-        for c in range(self.WEB_COLS):
-            grid.columnconfigure(c, weight=1, uniform="web")
         self._layout_web_cards()
         return tab
-
-    WEB_COLS = 4
 
     def _site_enabled(self, key: str) -> bool:
         return self.settings["web"]["sites"].get(key, {}).get("enabled", True)
 
     def _layout_web_cards(self) -> None:
         """只把要讀取的項目排在主畫面（取消勾選的項目隱藏，不讀取）。"""
-        grid, cols = self.web_grid, self.WEB_COLS
+        grid, cols = self.web_grid, self.web_cols
+        for c in range(6):
+            grid.columnconfigure(c, weight=1 if c < cols else 0, uniform="web" if c < cols else "")
         shown = [k for k in web_reader.DEFAULT_SITES if self._site_enabled(k)]
         for key, card in self.web_cards.items():
             card.grid_remove()
         for i, key in enumerate(shown):
             self.web_cards[key].grid(row=i // cols, column=i % cols, sticky="nsew", padx=6, pady=6)
-        rows = (len(web_reader.DEFAULT_SITES) + cols - 1) // cols
-        for r in range(rows):
+        for r in range(len(web_reader.DEFAULT_SITES)):
             # 卡片最少的高度，內容多時會自動加高；沒用到的列不佔空間
             grid.rowconfigure(r, minsize=250 if r < (len(shown) + cols - 1) // cols else 0)
         if not shown:
@@ -1090,6 +1148,7 @@ class App(tk.Tk):
             if self._site_enabled(key) and (res := web_cache.cached_result(key, why="程式剛啟動，還沒重新讀取。")):
                 card.show_result(res)
         self._update_deadline_bar()
+        self._update_ranking_hint()
 
     def _tick_ages(self) -> None:
         for card in list(self.web_cards.values()) + list(self.cards.values()):
@@ -1334,17 +1393,67 @@ class App(tk.Tk):
         more = f" 等 {len(due)} 項" if len(due) > 5 else ""
         self.deadline_bar.configure(text="⏰ 快到期，記得用：" + "、".join(parts) + more)
         self.deadline_bar.pack(fill="x", padx=10, pady=(0, 6), after=self._deadline_anchor)
+        if self.overview.winfo_ismapped():
+            self.overview.pack_configure(after=self.deadline_bar)
+
+    OVERVIEW_TIER_COLOR = {"推薦": "#1E8E3E", "快重設": "#1A73E8", "可以用": "#1E8E3E", "省著用": "#E37400",
+                           "暫停": "#D93025", "免費方案": "#5F6368", "點數制": "#5F6368", "未讀取": "#9AA0A6"}
+
+    def _update_overview(self) -> None:
+        """網頁額度最上面的總覽列（有讀到資料才顯示）。"""
+        # 還沒讀過的服務不列（讀了但失敗的照樣列，顯示「讀不到」）
+        ranks = [r for r in self._ranks() if self.web_cards[r.key].result is not None]
+        if not any(r.tier != "未讀取" for r in ranks):
+            self.overview.pack_forget()
+            return
+        for w in self.overview.winfo_children():
+            w.destroy()
+        cols = max(2, min(7, self.web_cols * 2 - 1 if self.web_cols > 1 else 2))
+        for c in range(7):
+            self.overview.columnconfigure(c, weight=1 if c < cols else 0, uniform="ov" if c < cols else "")
+        for i, r in enumerate(ranks):
+            cell = ttk.Frame(self.overview, style="OverviewCell.TFrame", padding=(6, 3))
+            cell.grid(row=i // cols, column=i % cols, sticky="ew", padx=3, pady=2)
+            color = self.OVERVIEW_TIER_COLOR.get(r.tier, "#5F6368")
+            top = ttk.Frame(cell, style="Inner.TFrame")
+            top.pack(fill="x")
+            card = self.web_cards.get(r.key)
+            dot = tk.Canvas(top, width=10, height=10, bg="#FFFFFF", highlightthickness=0)
+            dot.create_oval(1, 1, 9, 9, fill=diagnose.HEALTH[card.health if card else "idle"][0], outline="")
+            dot.pack(side="left", padx=(0, 4))
+            ttk.Label(top, text=r.name, style="OverviewName.TLabel").pack(side="left")
+            ttk.Label(top, text=r.remaining_text if r.remaining is not None else
+                      ("讀不到" if r.tier == "未讀取" else r.tier),
+                      style="OverviewValue.TLabel", foreground=color).pack(side="right")
+            bar = tk.Canvas(cell, height=5, bg="#E8EAED", highlightthickness=0)
+            bar.pack(fill="x", pady=(2, 1))
+            if r.remaining is not None:
+                fill = "#34A853" if r.remaining >= 0.3 else "#FBBC04" if r.remaining >= 0.1 else "#EA4335"
+                bar.bind("<Configure>", lambda e, b=bar, rem=r.remaining, f=fill: (
+                    b.delete("all"), b.create_rectangle(0, 0, int(e.width * rem), 5, fill=f, width=0)))
+            sub = (f"{r.tier}・{ranking.fmt_hours(r.reset_hours)}重設" if r.reset_hours is not None
+                   else r.tier if r.remaining is not None else (r.basis if r.tier == "點數制" else ""))
+            ttk.Label(cell, text=sub, style="OverviewSub.TLabel").pack(anchor="w")
+            Tooltip(cell, f"{r.name}：{r.advice}" + (f"\n以「{r.basis}」為準" if r.basis and r.remaining is not None else "")
+                    + "\n（點一下跳到卡片）")
+            for w in (cell, top, bar) + tuple(cell.winfo_children()) + tuple(top.winfo_children()):
+                w.bind("<Button-1>", lambda _e, k=r.key: self._scroll_to_card(k), add="+")
+                w.configure(cursor="hand2")
+        self.overview.pack(fill="x", padx=10, pady=(0, 6), before=self._web_outer)
+
+    def _scroll_to_card(self, key: str) -> None:
+        card = self.web_cards.get(key)
+        if not card or not card.winfo_ismapped():
+            return
+        total = max(1, self.web_grid.winfo_height())
+        self.web_canvas.yview_moveto(max(0.0, (card.winfo_y() - 6) / total))
+        card.focus_set()
 
     def _update_ranking_hint(self) -> None:
-        """讀取後在工具列顯示前三名。"""
-        top = [r for r in self._ranks() if r.tier in ("推薦", "快重設", "可以用")][:3]
-        low = [r for r in self._ranks() if r.tier in ("省著用", "暫停")]
-        if not top and not low:
-            return
-        text = "🏆 建議先用：" + ("、".join(f"{r.name}（剩 {r.remaining_text}）" for r in top) or "—")
-        if low:
-            text += "　⚠ 省著用：" + "、".join(f"{r.name}（剩 {r.remaining_text}）" for r in low)
-        self.web_hint.configure(text=text)
+        """讀取後更新總覽列（原本工具列上的「建議先用」文字已移到總覽列）。"""
+        self._update_overview()
+        if self.overview.winfo_ismapped():
+            self.web_hint.configure(text="總覽依建議優先順序排列，點一格會跳到那張卡片。")
 
     def open_help(self, select: str | None = None) -> None:
         HelpDialog(self, self.font, select=select, on_open_settings=self.open_settings)
@@ -1355,11 +1464,33 @@ class App(tk.Tk):
     def _after_settings_saved(self) -> None:
         self.web_hint.configure(text=self._web_hint())
         self._layout_web_cards()
+        self._update_ranking_hint()
         self.refresh_var.set(self._refresh_label())
         self._schedule_auto()
         self.refresh_all()
 
+    def _safe_geometry(self, geo) -> str:
+        """上次的視窗位置如果在螢幕外（例如拔掉了第二個螢幕），只沿用大小。"""
+        import re as _re
+        m = _re.fullmatch(r"(\d+)x(\d+)([+-]-?\d+)([+-]-?\d+)", str(geo or ""))
+        if not m:
+            return "1360x880"
+        w, h, x, y = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w, h = min(w, sw), min(h, sh)
+        if not (-w + 100 < x < sw - 100 and 0 <= y < sh - 100):
+            return f"{w}x{h}"
+        return f"{w}x{h}{m.group(3)}{m.group(4)}"
+
     def _on_close(self) -> None:
+        try:
+            zoomed = self.state() == "zoomed"
+            if not zoomed:
+                self.settings["window_geometry"] = self.geometry()
+            self.settings["window_zoomed"] = zoomed
+            config.save_settings(self.settings)
+        except (tk.TclError, OSError):
+            pass
         self.executor.shutdown(wait=False, cancel_futures=True)
         self.web_executor.shutdown(wait=False, cancel_futures=True)
         self.bridge.shutdown()

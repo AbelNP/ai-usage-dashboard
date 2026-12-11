@@ -71,7 +71,6 @@ def result_from_json(raw: str, name: str, url: str, now: Optional[datetime] = No
     res = web_reader.result_from_text(name, url, url, text)
     res.raw["source"] = "agy usage --json"
     res.notes = [n for n in res.notes if "從頁面文字自動擷取" not in n]
-    res.notes.append("用 Antigravity 官方指令 agy usage --json 讀取（不必開網頁）。")
     return res
 
 
