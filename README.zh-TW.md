@@ -35,6 +35,57 @@ Google Flow、Higgsfield（以及備用時的 Gemini Notebook）的選單會自�
 Google 的按鈕不理會程式模擬的點擊時，會改用 Chrome 偵錯介面送出真正的滑鼠點擊，讀取那幾秒 Chrome 上方會出現「已開始偵錯」提示列。Microsoft Edge 也可以用（設定中改選 Edge，在 `edge://extensions` 安裝）。
 程式更新後，請在擴充功能頁按一次「重新載入」；擴充功能是舊版時，卡片上會提醒。
 
+### 擴充功能安全說明：會做什麼、不會做什麼
+
+擴充功能需要的權限聽起來很大，以下清楚說明它實際拿這些權限做什麼。
+
+**資料流**
+
+```mermaid
+flowchart LR
+    A["AI 網站<br/>（你已登入的 Chrome 分頁）"] -->|"用量頁面文字、<br/>網站自己的用量 API"| B["Chrome 擴充功能<br/>AI Usage Dashboard 連接器"]
+    B -->|"只送到 127.0.0.1<br/>（WebSocket／HTTP）"| C["本機 Python 程式<br/>（這台電腦）"]
+    C --> D["畫面上的卡片<br/>＋上次成功的數字快取"]
+```
+
+```text
+AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 Python 程式（127.0.0.1）──► 你畫面上的卡片
+                                                 不會送到任何其他伺服器
+```
+
+**會讀取什麼**
+
+- 你勾選的各家用量頁面上看得到的文字（例如 `claude.ai/new#settings/usage`）。
+- 部分網站改讀網頁自己會呼叫的用量資料：Gemini Notebook、Google Flow（網頁的 RPC）、ChatGPT 免費重設（`wham/rate-limit-reset-credits`）、Antigravity（記下網頁收到的 `GetUserQuotaSummary` 回應）。
+
+**不會讀取什麼**
+
+- Cookie：擴充功能沒有 `cookies` 權限，也不讀 `document.cookie`。
+- 密碼、付款資料、瀏覽紀錄、書籤，以及任何不是它自己開的分頁。
+- 呼叫 ChatGPT、Notebook、Flow 自己的用量 API 時，擴充功能是在**那個網站的分頁裡**執行一小段程式，網站的登入 token 只在那個分頁裡使用，用法和網頁自己一樣。token 不會傳回擴充功能、不會送給程式，也不會存下來。
+
+**資料送到哪裡**
+
+- 只送到你電腦上的程式 `127.0.0.1`（埠 47821～47823）。每次讀取都用新的隨機通行碼，程式也只接受瀏覽器擴充功能的 WebSocket 連線。
+- 用量頁面的側邊欄可能有你的名字、email 或最近的對話標題，這些文字只會送到本機程式（按「詳細」看得到），**不會寫進硬碟**：快取檔（`%APPDATA%\AIQuotaMonitor\web_cache.json`）只存卡片上的數字。
+
+**絕對不會做的事**
+
+- 購買、升級、訂閱、領取優惠、使用免費重設：這些按鈕一律不點。
+- 改設定。會點的只有「打開顯示用量的選單」：Gemini Notebook 的設定齒輪和「用量」（備用方法才會點），以及 Google Flow、Higgsfield 右上角的帳戶選單。
+- 自己跑去讀。只有你按「讀取」或「全部讀取」時才會讀頁面。程式開著時，擴充功能會和程式保持本機連線（每 30 秒確認一次），但只是在等你按按鈕。
+
+**每個權限的用途**
+
+| 權限 | 用途 |
+|---|---|
+| `scripting` | 讀取它自己開的用量分頁上的文字；在那個分頁裡呼叫網站自己的用量 API。 |
+| `debugger` | 只在 Google 的按鈕不理會程式模擬的點擊時（Gemini Notebook 備用方法），對那個分頁送出一次真正的滑鼠點擊。那幾秒 Chrome 上方會出現「已開始偵錯」提示列。 |
+| `alarms` | 每 30 秒確認一次和本機程式的連線。 |
+| 網站權限 | `manifest.json` 列出的 AI 網站（用來打開、讀取用量頁面），加上 `http://127.0.0.1`（和程式通訊）。 |
+
+所有程式碼都在 [`quota_monitor/chrome_extension/`](quota_monitor/chrome_extension/) 可以檢查；隨時可以在 `chrome://extensions` 移除擴充功能。
+
 ### 方式二：專用瀏覽器設定檔
 
 「設定 → 網頁讀取 → 讀取方式」改成「專用瀏覽器設定檔」：程式用 Playwright 啟動獨立的 Chrome 設定檔

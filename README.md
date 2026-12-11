@@ -41,11 +41,62 @@ Notes:
 - ChatGPT's free usage-limit resets are read from ChatGPT's own `wham/rate-limit-reset-credits` API inside the signed-in tab (the session token is used in the page only and never returned or stored); if that fails, the page text is used.
 - Gemini Notebook usage and Google Flow credits are read by calling the page's own RPC from inside the signed-in tab, so no menu needs to be opened. The page token is read fresh each time and never stored.
 - If the Antigravity CLI `agy` is installed, Antigravity usage is read with `agy usage --json` (no browser needed); otherwise, or if that fails, it falls back to the browser.
-- In the browser, Antigravity usage is read by keeping a copy of the response the page itself receives from its quota API (`GetUserQuotaSummary`), so it works in a background tab. Cookies and tokens are never touched.
+- In the browser, Antigravity usage is read by keeping a copy of the response the page itself receives from its quota API (`GetUserQuotaSummary`), so it works in a background tab. Cookies are never read.
 - Some menus (Google Flow, Higgsfield, and Gemini Notebook as a fallback) are opened automatically. The extension only opens menus; it never changes settings or claims offers.
 - When a Google button ignores script-generated clicks, the extension sends a real mouse click through the Chrome debugger API. Chrome shows a "started debugging this browser" bar for a few seconds while this happens.
 - After updating the app, click **⟳ Reload** on the extension in `chrome://extensions`. The app tells you when the extension is out of date.
 - Microsoft Edge works too: choose Edge in Settings and load the extension from `edge://extensions`.
+
+### Extension security: what it can and cannot do
+
+The extension asks for powerful-sounding permissions, so here is exactly what it does with them.
+
+**Data flow**
+
+```mermaid
+flowchart LR
+    A["AI sites<br/>(your signed-in Chrome tabs)"] -->|"usage page text,<br/>the site's own usage API"| B["Chrome extension<br/>AI Usage Dashboard connector"]
+    B -->|"127.0.0.1 only<br/>(WebSocket / HTTP)"| C["Local Python app<br/>on this PC"]
+    C --> D["Cards on screen<br/>+ last-good numbers cache"]
+```
+
+```text
+AI sites (signed-in tabs) ──► Chrome extension ──► local Python app (127.0.0.1) ──► cards on your screen
+                                                     nothing is sent to any other server
+```
+
+**What it reads**
+
+- The visible text of each usage page you enabled (for example `claude.ai/new#settings/usage`).
+- For some sites, the usage data the site's own page asks for: Gemini Notebook and Google Flow (the page's RPC), ChatGPT free resets (`wham/rate-limit-reset-credits`), Antigravity (a copy of the `GetUserQuotaSummary` response the page receives).
+
+**What it does not read**
+
+- Cookies: the extension has no `cookies` permission and never reads `document.cookie`.
+- Passwords, payment details, browsing history, bookmarks, or any tab it did not open itself.
+- To call ChatGPT's, Notebook's and Flow's own usage API, the extension runs a small function inside that site's tab, and the site's sign-in token is used **inside that tab only**, the same way the page itself uses it. The token is never returned to the extension, sent to the app, or saved.
+
+**Where the data goes**
+
+- Only to the app on your own PC at `127.0.0.1` (ports 47821–47823). Each read uses a new random token, and the app accepts WebSocket connections only from browser extensions.
+- Usage pages can show your name, email or recent conversation titles in the sidebar. That text goes only to the local app, where you can see it under **Details**. It is not written to disk: the cache (`%APPDATA%\AIQuotaMonitor\web_cache.json`) keeps only the numbers shown on the cards.
+
+**What it never does**
+
+- Buy, upgrade, subscribe, claim offers, or use a free reset. It never clicks such buttons.
+- Change settings. The only clicks are opening menus that show usage: the Gemini Notebook settings gear and its "Usage" item (fallback only), and the account menu on Google Flow and Higgsfield.
+- Read anything on its own. Pages are read only when you click **Read** or **Read all**. While the app is open, the extension keeps a local connection to it (and re-checks every 30 seconds), but that only waits for your click.
+
+**Why each permission is needed**
+
+| Permission | Used for |
+|---|---|
+| `scripting` | Read the text of the usage tabs it opened, and call the site's own usage API inside that tab. |
+| `debugger` | Only when a Google button ignores script clicks (Gemini Notebook fallback): send one real mouse click to that tab. Chrome shows a "started debugging this browser" bar for a few seconds. |
+| `alarms` | Re-check the local connection to the app every 30 seconds. |
+| Host permissions | The AI sites listed in `manifest.json`, so it can open and read their usage pages, plus `http://127.0.0.1` to talk to the app. |
+
+You can review all of this in [`quota_monitor/chrome_extension/`](quota_monitor/chrome_extension/), and remove the extension at any time in `chrome://extensions`.
 
 ### Alternative: dedicated browser profile
 
@@ -79,7 +130,7 @@ Double-click `build.bat`. The executable is written to `dist\AIUsageDashboard.ex
 - API keys are stored in **Windows Credential Manager** (service name `AIQuotaMonitor`), never in files. Environment variables such as `DEEPSEEK_API_KEY` also work and take precedence.
 - Other settings are saved in `%APPDATA%\AIQuotaMonitor\config.json`. (Storage locations keep the app's former name, AI Quota Monitor, so existing keys and settings carry over.)
 - API keys are sent only to each service's official API (`api.deepseek.com`, `api.typesafe.ai`).
-- Page text that is read stays on your computer.
+- Page text that is read stays on your computer and is not saved to disk; only the card numbers are cached. See [Extension security](#extension-security-what-it-can-and-cannot-do).
 
 ## Development
 
