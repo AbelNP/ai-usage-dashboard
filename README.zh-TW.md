@@ -29,6 +29,7 @@ Chrome 136 起，[不允許外部程式控制平常使用的 Chrome 設定檔](h
 
 擴充功能只讀取 manifest.json 列出的各家網站，只和本機的程式通訊，每次讀取使用新的隨機通行碼。
 Gemini Notebook 的用量和 Google Flow 的點數會在已登入的分頁裡直接呼叫網頁自己的 API 讀取，不用點選單（token 每次即時讀取、不會儲存；讀不到才改回點選單）。
+ChatGPT 的「用量上限重設」直接在已登入的分頁裡呼叫 ChatGPT 自己的 API（wham/rate-limit-reset-credits）讀取，token 只在網頁裡使用、不回傳也不儲存；失敗才改讀畫面。
 Antigravity：電腦有裝官方指令工具 agy 時，優先用 `agy usage --json` 讀取（不必開網頁）；沒裝或失敗才用瀏覽器。瀏覽器讀法是在網頁裡記下網頁自己收到的用量 API 回應（GetUserQuotaSummary），背景分頁也讀得到，不碰 cookie 或 token。
 Google Flow、Higgsfield（以及備用時的 Gemini Notebook）的選單會自動點開（只打開選單，不會改設定或領取優惠）；
 Google 的按鈕不理會程式模擬的點擊時，會改用 Chrome 偵錯介面送出真正的滑鼠點擊，讀取那幾秒 Chrome 上方會出現「已開始偵錯」提示列。Microsoft Edge 也可以用（設定中改選 Edge，在 `edge://extensions` 安裝）。

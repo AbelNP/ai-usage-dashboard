@@ -291,6 +291,45 @@ class RealExtensionTests(unittest.TestCase):
         self.assertTrue(any(lbl == "點數重設" for lbl, _ in fv), fv)
         self.assertIn("用 RPC 直接讀到用量", flow.raw.get("click_log", ""))
 
+    def test_chatgpt_reset_api(self):
+        """ChatGPT：在網頁裡呼叫 wham/rate-limit-reset-credits 讀免費重設（畫面只畫出一張也讀得到兩張）。"""
+        from playwright.sync_api import sync_playwright
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), SiteHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        sites = [("chatgpt", "ChatGPT", f"http://127.0.0.1:{srv.server_port}/chatgpt-usage")]
+        ext = str(ext_bridge.bundled_extension_dir())
+        c = Collector()
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                tempfile.mkdtemp(), executable_path=os.environ["TEST_CHROMIUM_PATH"], headless=False,
+                args=[f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
+            try:
+                keep = ctx.pages[0] if ctx.pages else ctx.new_page()
+                if not ctx.service_workers:
+                    ctx.wait_for_event("serviceworker", timeout=15_000)
+                bridge = ext_bridge.Bridge(opener=lambda u: ctx.new_page().goto(u), ports=())
+                bridge.start(sites, "chrome", c.on_result, c.on_done)
+                for _ in range(120):
+                    if c.done.is_set():
+                        break
+                    keep.wait_for_timeout(500)
+                bridge.shutdown()
+            finally:
+                ctx.close()
+                srv.shutdown()
+        self.assertTrue(c.done.is_set(), "擴充功能沒有完成")
+        res = c.results["chatgpt"]
+        log, text = res.raw.get("click_log", ""), res.raw.get("page_text", "")
+        self.assertIn("用 API 讀到 rate-limit-reset-credits", log, (log, text))
+        self.assertNotIn("test-chatgpt-token", text)  # token 只在網頁裡用，不回傳
+        self.assertNotIn("someone@example.com", text)
+        web_reader.apply_free_resets(res)
+        got = [(m.label, m.value) for m in res.metrics if m.label.startswith(("🔄", "　└"))]
+        self.assertEqual(got[0], ("🔄 免費重設", "可用 2 次"), got)
+        self.assertEqual(len(got), 3, got)  # 已用掉的那張不算
+        self.assertTrue(all("（免費）" in lbl for lbl, _ in got[1:]), got)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -64,6 +64,9 @@ Chrome 136 起，為了安全，不允許外部程式直接控制你平常使用
   • Gemini：用量限制頁，有目前用量與每週上限的使用比例與重設時間。
   • Copilot 點數：Microsoft 帳戶的服務與訂閱頁（Microsoft 365 個人版／家用版）。
   • ChatGPT：用量頁（Plus／Pro 等付費方案），有 5 小時與每週上限的剩餘百分比與重設時間。
+    「用量上限重設」從擴充功能 1.14.0 起直接呼叫 ChatGPT 自己的 API（wham/rate-limit-reset-credits）讀取，
+    畫面沒畫完也讀得到每一張的到期時間；登入 token 只在 ChatGPT 網頁裡即時使用，不會存下來或送出。
+    API 讀不到時自動改讀畫面。⚠ 需到 chrome://extensions 重新載入擴充功能到 1.14.0。
     （Codex、「工作」等共用這個額度；一般對話不計入。）
   • Perplexity：帳戶設定頁；Pro 搜尋次數不一定會顯示。
   • Higgsfield 點數：帳戶設定頁（Manage Account），有方案與剩餘點數。

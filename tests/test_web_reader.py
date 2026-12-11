@@ -1,10 +1,11 @@
 """網頁讀取測試：文字解析的單元測試，以及（有安裝 Playwright 時）用本機假網頁跑真的瀏覽器。"""
+import json
 import os
 import sys
 import tempfile
 import threading
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -190,6 +191,14 @@ class Handler(BaseHTTPRequestHandler):
             body, status, extra = HTML_NB_RPC, 200, {}
         elif self.path == "/ag":
             body, status, extra = HTML_AG, 200, {}
+        elif self.path == "/chatgpt-usage":
+            body, status, extra = CHATGPT_PAGE, 200, {}
+        elif self.path == "/api/auth/session":
+            body, status, extra = json.dumps({"user": {"email": "someone@example.com"},
+                                              "accessToken": "test-chatgpt-token"}), 200, {}
+        elif self.path == "/backend-api/wham/rate-limit-reset-credits":
+            ok = self.headers.get("Authorization") == "Bearer test-chatgpt-token"
+            body, status, extra = (json.dumps(chatgpt_reset_credits()) if ok else "{}"), (200 if ok else 401), {}
         elif self.path == "/higgs":
             body, status, extra = HTML_HIGGS, 200, {}
         elif self.path == "/slow":
@@ -208,6 +217,23 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
+
+
+# ChatGPT 用量頁（畫面上只畫出一張重設卡）＋免費重設 API（兩張）
+CHATGPT_PAGE = ("<html><body><h1>使用情況</h1><p>每週上限</p><p>16 小時 13 分鐘 後重設</p><p>剩餘 91%</p>"
+                "<p>用量上限重設</p><p>可用 2</p><p>完整重置（每週 + 5 小時）</p>"
+                "<p>到期時間：12月13日 上午6:08 [GMT+8]</p></body></html>")
+
+
+def chatgpt_reset_credits():
+    now = datetime.now(timezone.utc)
+    def credit(days):
+        return {"id": "RateLimitResetCredit_test", "reset_type": "codex_rate_limits", "is_supported_by_plan": True,
+                "status": "available", "granted_at": now.isoformat(),
+                "expires_at": (now + timedelta(days=days)).isoformat().replace("+00:00", "Z"),
+                "title": "完整重置（每週 + 5 小時）", "description": "感謝使用 Codex！您已獲得一次免費的速率限制重置。"}
+    used = dict(credit(9), status="redeemed")
+    return {"credits": [credit(2), credit(15), used], "available_count": 2, "total_earned_count": 0}
 
 
 CHATGPT_LIKE = """
@@ -377,6 +403,19 @@ class ExtractTests(unittest.TestCase):
                                    ("　└ 完整重置(每週+5小時)", "12/26 12:28 到期")], avail)
             self.assertEqual(sum(m.value.endswith("到期") for m in res.metrics), 2)  # 不重複
             self.assertEqual(res.raw["free_resets"], 2)
+        # 擴充功能用 API 讀到的清單（有標記）優先，畫面上的同一批不重複算
+        api = ("【ChatGPT 免費重設 API】\n可用 2\n完整重置（每週 + 5 小時）\n免費重設\n到期時間：12/13 06:08\n"
+               "完整重置（每週 + 5 小時）\n免費重設\n到期時間：12/26 12:28\n【/ChatGPT 免費重設 API】\n")
+        page = ("每週上限\n16 小時 13 分鐘 後重設\n剩餘 91%\n用量上限重設\n可用 2\n"
+                "完整重置（每週 + 5 小時）\n到期時間：12月13日 上午6:08 [GMT+8]\n使用重置\n")
+        res = web_reader.result_from_text("ChatGPT", "u", "https://chatgpt.com/settings/usage", api + page)
+        web_reader.apply_free_resets(res, now)
+        got = [(m.label, m.value) for m in res.metrics if m.label.startswith(("🔄", "　└"))]
+        self.assertEqual(got, [("🔄 免費重設", "可用 2 次"),
+                               ("　└ 完整重置(每週+5小時)（免費）", "12/13 06:08 到期"),
+                               ("　└ 完整重置(每週+5小時)（免費）", "12/26 12:28 到期")])
+        self.assertEqual(sum(m.value.endswith("到期") for m in res.metrics), 2)
+        self.assertTrue(any(m.label == "每週上限" or "91" in m.value or "9%" in m.value for m in res.metrics))
         text = "本週\n已使用 25%\n上限重設\n完整重設\n於 12月11日 上午6:00 [GMT+8] 到期\n免費重設"
         res = web_reader.result_from_text("Claude", "u", "https://claude.ai/settings/usage", text)
         web_reader.apply_free_resets(res, now)

@@ -682,6 +682,7 @@ COUNT_ONLY_RE = re.compile(r"^(?:可用|available)$", re.I)
 COUNT_AFTER_RE = re.compile(r"^(\d+)\s*(?:次|個)?\s*(?:可用|available|resets? available|次免費重設|free resets?)$", re.I)
 RESET_ITEM_WORDS = ("重置", "重設", "reset")
 RESETS_LABEL = "🔄 免費重設"
+API_RESETS_BEGIN, API_RESETS_END = "【ChatGPT 免費重設 API】", "【/ChatGPT 免費重設 API】"
 URGENT_HOURS = 72     # 3 天內到期：紅色＋⏰
 SOON_HOURS = 24 * 7   # 7 天內到期：橘色
 
@@ -713,6 +714,11 @@ def deadlines(res: ProviderResult) -> list[tuple[str, float]]:
 def parse_free_resets(text: str) -> tuple[Optional[int], list[tuple[str, str, bool]]]:
     """回傳（可用次數或 None, [(名稱, 到期時間, 是否標示免費)]）。"""
     lines = [re.sub(r"\s*[ⓘℹ]\ufe0f?$", "", x) for x in _text_lines(text)]
+    # 擴充功能用 API 讀到的重設清單（前後有標記）：有就只用這一段，不和畫面上的重複
+    if API_RESETS_BEGIN in lines:
+        start = lines.index(API_RESETS_BEGIN) + 1
+        end = lines.index(API_RESETS_END, start) if API_RESETS_END in lines[start:] else len(lines)
+        lines = lines[start:end]
     count: Optional[int] = None
     items: list[tuple[str, str, bool]] = []
     for i, line in enumerate(lines):

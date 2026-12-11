@@ -144,6 +144,63 @@ async function rpcRead(tabId, rpc) {
   return text ? { text } : { error: "回應裡沒有用量" };
 }
 
+// 直接呼叫網站自己的 JSON API（在網頁裡、沿用登入）。token 只在網頁裡即時取用，不回傳、不儲存。
+const API_READERS = {
+  chatgpt: { name: "rate-limit-reset-credits", func: chatgptResetCredits, format: formatChatgptResets },
+};
+
+// 在 chatgpt.com 網頁裡執行：用 /api/auth/session 取得登入 token，呼叫免費重設 API，只回傳重設清單
+async function chatgptResetCredits() {
+  const s = await fetch("/api/auth/session", { credentials: "include" });
+  if (!s.ok) return { error: "session HTTP " + s.status };
+  const token = (await s.json()).accessToken;
+  if (!token) return { error: "沒有登入" };
+  const r = await fetch("/backend-api/wham/rate-limit-reset-credits", {
+    credentials: "include", headers: { Authorization: "Bearer " + token },
+  });
+  if (!r.ok) return { error: "HTTP " + r.status };
+  const d = await r.json();
+  return {
+    data: {
+      available_count: d.available_count,
+      credits: (d.credits || []).map((c) => ({
+        status: c.status, title: c.title, description: c.description, expires_at: c.expires_at,
+        reset_type: c.reset_type, is_supported_by_plan: c.is_supported_by_plan,
+      })),
+    },
+  };
+}
+
+const pad2 = (n) => String(n).padStart(2, "0");
+// 轉成和用量頁相同格式的文字（本機時間「12/13 06:08」），前後加標記，讓程式只用這一段、不和畫面重複
+function formatChatgptResets(d) {
+  if (!d || !Array.isArray(d.credits)) return "";
+  const ok = d.credits.filter((c) => c.status === "available" && c.is_supported_by_plan !== false);
+  const out = ["【ChatGPT 免費重設 API】", "可用 " + (typeof d.available_count === "number" ? d.available_count : ok.length)];
+  for (const c of ok) {
+    const t = new Date(c.expires_at);
+    if (isNaN(t)) continue;
+    out.push(String(c.title || "完整重置").slice(0, 30));
+    if (/免費|free/i.test(String(c.description || ""))) out.push("免費重設");
+    out.push("到期時間：" + (t.getMonth() + 1) + "/" + t.getDate() + " " + pad2(t.getHours()) + ":" + pad2(t.getMinutes()));
+  }
+  out.push("【/ChatGPT 免費重設 API】");
+  return out.join("\n");
+}
+
+async function apiRead(tabId, api) {
+  let rs;
+  try {
+    rs = await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func: api.func });
+  } catch (e) {
+    return { error: String((e && e.message) || e) };
+  }
+  const r = (rs[0] && rs[0].result) || { error: "沒有結果" };
+  if (r.data === undefined) return { error: r.error || "沒有結果" };
+  const text = api.format(r.data);
+  return text ? { text } : { error: "回應格式看不懂" };
+}
+
 // 旁聽到的用量 API 回應（capture.js 記在網頁裡）：key → { name: API 名稱, format: 轉成頁面文字 }
 const CAPTURES = {
   antigravity: { name: "GetUserQuotaSummary", plan: "GetUserAccountSettings", format: formatAntigravityQuota },
@@ -761,6 +818,16 @@ async function readSite(site) {
         clickLog.push("用 RPC 直接讀到用量");
       } else {
         clickLog.push("RPC 讀取失敗（" + String(r.error).slice(0, 80) + "），改用" + (MENU_SITES.includes(site.key) ? "點開選單" : "點選"));
+      }
+    }
+    const api = API_READERS[site.key];
+    if (page && api) {
+      const r = await apiRead(tab.id, api);
+      if (r.text) {
+        page = { ...page, text: r.text + "\n" + page.text };
+        clickLog.push("用 API 讀到 " + api.name);
+      } else {
+        clickLog.push(api.name + " API 讀取失敗（" + String(r.error).slice(0, 80) + "），改讀畫面");
       }
     }
     const doneRe = new RegExp(CLICK_DONE[site.key] || "\\d\\s*%", "i");

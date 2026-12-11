@@ -38,6 +38,7 @@ Since Chrome 136, [external programs can no longer control your normal Chrome pr
 Notes:
 
 - The extension only talks to the local app, and every read uses a new random token.
+- ChatGPT's free usage-limit resets are read from ChatGPT's own `wham/rate-limit-reset-credits` API inside the signed-in tab (the session token is used in the page only and never returned or stored); if that fails, the page text is used.
 - Gemini Notebook usage and Google Flow credits are read by calling the page's own RPC from inside the signed-in tab, so no menu needs to be opened. The page token is read fresh each time and never stored.
 - If the Antigravity CLI `agy` is installed, Antigravity usage is read with `agy usage --json` (no browser needed); otherwise, or if that fails, it falls back to the browser.
 - In the browser, Antigravity usage is read by keeping a copy of the response the page itself receives from its quota API (`GetUserQuotaSummary`), so it works in a background tab. Cookies and tokens are never touched.
