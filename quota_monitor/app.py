@@ -195,16 +195,15 @@ class ProviderCard(ttk.Frame):
             self.prov_state.configure(text="")
             return
         level = prov.get("level", "low")
-        why = {"high": "網站 API 的結構化資料", "medium": "專用解析讀畫面文字",
-               "low": "通用擷取讀畫面文字，網站改版時可能讀錯"}[level]
-        lines = [("來源：上次成功讀取的快取（" + prov.get("source", "") + "）") if prov.get("cached")
+        why = {"high": "網站 API 資料", "medium": "專用解析", "low": "通用擷取，改版可能讀錯"}[level]
+        lines = [("來源：快取（" + prov.get("source", "") + "）") if prov.get("cached")
                  else "來源：" + prov.get("source", ""),
                  f"可靠度：{web_cache.LEVELS[level]}（{why}）",
-                 f"最後更新：{web_cache.age_text(res.fetched_at)}（{res.fetched_at.strftime('%m-%d %H:%M')}）"]
+                 f"更新：{web_cache.age_text(res.fetched_at)}（{res.fetched_at.strftime('%m-%d %H:%M')}）"]
         self.prov_text.configure(text="\n".join(lines))
         text, color = web_cache.state(res)
         lamp = diagnose.HEALTH[self.health][1]
-        self.prov_state.configure(text=f"健康：{lamp}　狀態：" + text, foreground=color)
+        self.prov_state.configure(text=f"● {lamp}　" + text, foreground=color)
 
     def _add_donut(self, row: int, m: Metric) -> int:
         """用量分配：甜甜圈圖＋圖例。m.ratio 有值時，圖中間是總共已使用，灰色是未使用。"""

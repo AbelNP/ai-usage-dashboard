@@ -461,8 +461,8 @@ class ExtractTests(unittest.TestCase):
             web_reader.apply_free_resets(res, now)
             got = [(m.label, m.value) for m in res.metrics if m.label.startswith(("🔄", "　└"))]
             self.assertEqual(got, [("🔄 免費重設", "可用 2 次"),
-                                   ("　└ 完整重置(每週+5小時)", "12/13 06:08 到期"),
-                                   ("　└ 完整重置(每週+5小時)", "12/26 12:28 到期")], avail)
+                                   ("　└ 每週+5小時", "12/13 06:08 到期"),
+                                   ("　└ 每週+5小時", "12/26 12:28 到期")], avail)
             self.assertEqual(sum(m.value.endswith("到期") for m in res.metrics), 2)  # 不重複
             self.assertEqual(res.raw["free_resets"], 2)
         # 擴充功能用 API 讀到的清單（有標記）優先，畫面上的同一批不重複算
@@ -474,16 +474,26 @@ class ExtractTests(unittest.TestCase):
         web_reader.apply_free_resets(res, now)
         got = [(m.label, m.value) for m in res.metrics if m.label.startswith(("🔄", "　└"))]
         self.assertEqual(got, [("🔄 免費重設", "可用 2 次"),
-                               ("　└ 完整重置(每週+5小時)（免費）", "12/13 06:08 到期"),
-                               ("　└ 完整重置(每週+5小時)（免費）", "12/26 12:28 到期")])
+                               ("　└ 每週+5小時", "12/13 06:08 到期"),
+                               ("　└ 每週+5小時", "12/26 12:28 到期")])
         self.assertEqual(sum(m.value.endswith("到期") for m in res.metrics), 2)
         self.assertTrue(any(m.label == "每週上限" or "91" in m.value or "9%" in m.value for m in res.metrics))
+        # ChatGPT 專用解析：「X 後重設」併進用量條的說明；API 清單的重設名稱不另外多一列空白列
+        page2 = ("5 小時用量上限\n1 小時 52 分鐘 後重設\n已使用 5%\n每週上限\n6 天 20 小時 後重設\n已使用 1%\n")
+        res = web_reader.result_from_text("ChatGPT", "u", "https://chatgpt.com/settings/usage", api + page2)
+        self.assertTrue(web_reader.apply_site_parser(res, "chatgpt"))
+        web_reader.apply_free_resets(res, now)
+        rows = [(m.label, m.value, m.hint) for m in res.metrics]
+        self.assertEqual(rows[:2], [("5 小時用量上限（已使用）", "5%", "1 小時 52 分鐘 後重設"),
+                                    ("每週上限（已使用）", "1%", "6 天 20 小時 後重設")])
+        self.assertFalse([r for r in rows if not r[1]], rows)  # 沒有空白值的多餘列
         text = "本週\n已使用 25%\n上限重設\n完整重設\n於 12月11日 上午6:00 [GMT+8] 到期\n免費重設"
         res = web_reader.result_from_text("Claude", "u", "https://claude.ai/settings/usage", text)
         web_reader.apply_free_resets(res, now)
         got = [(m.label, m.value, m.hint) for m in res.metrics if m.label.startswith(("🔄", "　└"))]
-        self.assertEqual(got, [("🔄 免費重設", "可用 1 次", "用了可以立刻恢復額度"),
-                               ("　└ 完整重設（免費）", "12/11 06:00 到期", "還有 18 小時到期，快過期了，需要時記得用")])
+        self.assertEqual(got, [("🔄 免費重設", "可用 1 次", ""),
+                               ("　└ 完整重設", "12/11 06:00 到期", "剩 18 小時，快過期了")])
+        self.assertEqual(web_reader.deadlines(res)[0][0], "完整重設")
         res = web_reader.result_from_text("Claude", "u", "https://claude.ai/settings/usage", "本週\n已使用 25%")
         web_reader.apply_free_resets(res, now)
         self.assertEqual(len(res.metrics), 1)  # 沒有重設卡就不加

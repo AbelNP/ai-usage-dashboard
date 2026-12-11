@@ -472,7 +472,7 @@ class RealExtensionTests(unittest.TestCase):
         got = [(m.label, m.value) for m in res.metrics if m.label.startswith(("🔄", "　└"))]
         self.assertEqual(got[0], ("🔄 免費重設", "可用 2 次"), got)
         self.assertEqual(len(got), 3, got)  # 已用掉的那張不算
-        self.assertTrue(all("（免費）" in lbl for lbl, _ in got[1:]), got)
+        self.assertTrue(all(lbl == "　└ 每週+5小時" for lbl, _ in got[1:]), got)  # 全部免費：上面一列已寫「免費重設」
 
 
 if __name__ == "__main__":

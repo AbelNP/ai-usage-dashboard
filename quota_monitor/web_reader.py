@@ -492,6 +492,8 @@ def deadlines(res: ProviderResult) -> list[tuple[str, float]]:
     for m in res.metrics:
         if deadline_level(m.deadline_hours):
             name = m.label.replace("　└ ", "").lstrip("🎁🔗 ").strip()
+            if m.value.endswith("到期") and m.label.startswith("　└") and "重設" not in name and "重置" not in name:
+                name = "免費重設 " + name
             out.append((name, float(m.deadline_hours)))
     return sorted(out, key=lambda x: x[1])
 
@@ -547,6 +549,13 @@ def _compact_reset_name(name: str) -> str:
     return re.sub(r"\s*[（(]\s*(.+?)\s*[)）]\s*$", lambda m: "(" + m.group(1).replace(" ", "") + ")", name)
 
 
+def _short_reset_name(name: str) -> str:
+    """「完整重置（每週 + 5 小時）」→「每週+5小時」；沒有括號就用原本的名稱。"""
+    full = _compact_reset_name(name)
+    m = re.match(r"^(?:完整重置|完整重設|full reset)\s*\((.+)\)$", full, re.I)
+    return m.group(1) if m else full
+
+
 def apply_free_resets(res: ProviderResult, now: Optional[datetime] = None) -> None:
     """把頁面上的「用量上限重設／完整重設」整理成卡片最後的一組：可用次數＋每一張的到期時間與倒數。"""
     if res.errors and not res.metrics:
@@ -559,19 +568,20 @@ def apply_free_resets(res: ProviderResult, now: Optional[datetime] = None) -> No
     names = {n for n, _e, _f in items} | {_compact_reset_name(n) for n, _e, _f in items}
     # 拿掉一般擷取已經抓到的同一批資料，改成整理過的一組
     res.metrics = [m for m in res.metrics
-                   if not (m.value.endswith("到期") and (m.label in names or m.label == "重設"))
+                   if not ((m.value.endswith("到期") or not m.value) and (m.label in names or m.label == "重設"))
                    and "可用次數" not in m.label]
-    res.metrics.append(Metric(RESETS_LABEL, f"可用 {count} 次",
-                              hint="用了可以立刻恢復額度" if count else "目前沒有可用的重設"))
+    res.metrics.append(Metric(RESETS_LABEL, f"可用 {count} 次", hint="" if count else "目前沒有可用的重設"))
+    all_free = all(free for _n, _e, free in items)
     for name, expiry, free in items:
         hrs = hours_until(expiry, now)
         hint = ""
         if hrs is not None:
             d, h = divmod(int(hrs), 24)
-            hint = f"還有 {d} 天 {h} 小時到期" if d else f"還有 {h} 小時到期"
+            hint = f"剩 {d} 天 {h} 小時" if d else f"剩 {h} 小時"
             if hrs <= URGENT_HOURS:
-                hint += "，快過期了，需要時記得用"
-        label = "　└ " + _compact_reset_name(name) + ("（免費）" if free else "")
+                hint += "，快過期了"
+        # 上面一列已經寫「免費重設」：每一張只寫種類（每週+5小時），版面才不會換行
+        label = "　└ " + _short_reset_name(name) + ("（免費）" if free and not all_free else "")
         res.metrics.append(Metric(label, expiry + " 到期", hint=hint, deadline_hours=hrs))
     res.raw["free_resets"] = count
 

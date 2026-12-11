@@ -25,17 +25,17 @@ def describe(res: ProviderResult, key: str, mode: str, parsed_by_site: bool) -> 
     log = str(raw.get("click_log", ""))
     browser = "Chrome" if mode == "extension" else "專用瀏覽器"
     if raw.get("source") == "agy usage --json":
-        return {"source": "Antigravity 官方指令（agy usage --json）", "level": "high"}
+        return {"source": "agy usage --json（官方指令）", "level": "high"}
     if "用 RPC 直接讀到用量" in log:
-        return {"source": f"{browser} 已登入分頁 → 網站自己的用量 API", "level": "high"}
+        return {"source": f"{browser} → 網站用量 API", "level": "high"}
     if "旁聽到" in log:
-        return {"source": f"{browser} 已登入分頁 → 網頁收到的用量 API 回應", "level": "high"}
+        return {"source": f"{browser} → 網頁的用量 API 回應", "level": "high"}
     if "用 API 讀到" in log:
-        return {"source": f"{browser} 用量頁面＋網站 API（免費重設）",
+        return {"source": f"{browser} 用量頁＋重設 API",
                 "level": "medium" if parsed_by_site else "low"}
     if parsed_by_site:
-        return {"source": f"{browser} 用量頁面（畫面文字，專用解析）", "level": "medium"}
-    return {"source": f"{browser} 用量頁面（畫面文字，通用擷取）", "level": "low"}
+        return {"source": f"{browser} 用量頁", "level": "medium"}
+    return {"source": f"{browser} 用量頁", "level": "low"}
 
 
 def is_good(res: ProviderResult) -> bool:
@@ -116,9 +116,9 @@ def state(res: ProviderResult, now: Optional[datetime] = None) -> tuple[str, str
     prov = (res.raw or {}).get("provenance", {}) if isinstance(res.raw, dict) else {}
     age_min = ((now or datetime.now().astimezone()) - res.fetched_at).total_seconds() / 60
     if prov.get("cached"):
-        return "Stale：上次成功讀取的快取，僅供參考", "#B06000"
+        return "Stale：舊資料，僅供參考", "#B06000"
     if age_min >= STALE_MINUTES:
-        return "Stale：太久沒更新，請重新讀取", "#B06000"
+        return "Stale：太久沒更新", "#B06000"
     if res.errors:
         return "讀取失敗", "#D93025"
     return "Live", "#1E8E3E"
