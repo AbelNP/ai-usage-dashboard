@@ -784,3 +784,23 @@ class BrowserTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HiggsfieldPoolTests(unittest.TestCase):
+    """「74% of maximum credit pool」是剩餘比例，不是已使用（之前被當成已使用 74%，總覽顯示只剩 26%）。"""
+
+    def test_pool_is_remaining(self):
+        from quota_monitor import ranking
+        for text in ("Plus Plan\nCredits\n741 left\n74%\nof maximum credit pool",
+                     "Plus Plan\nCredits\n741 left\n74% of maximum credit pool",
+                     "Plus Plan\n741 credits\nof maximum credit pool\n74%"):
+            res = web_reader.result_from_text("Higgsfield", "u", "https://higgsfield.ai/me/settings", text)
+            self.assertTrue(web_reader.apply_site_parser(res, "higgsfield"))
+            pool = [m for m in res.metrics if m.label == "點數池（剩餘）"]
+            self.assertEqual(len(pool), 1, text)
+            self.assertTrue(pool[0].higher_is_better)
+            self.assertFalse([m for m in res.metrics if m.value == "74%" and not m.higher_is_better], text)
+            r = ranking.rank_one("higgsfield", "Higgsfield", res)
+            self.assertEqual((r.remaining_text, r.tier), ("74%", "推薦"), text)
+            web_reader.apply_credit_total(res, 1000)  # 換算成「已使用 / 總點數」後，點數池那列就重複了
+            self.assertEqual([m.label for m in res.metrics if m.ratio is not None], ["點數（已使用）"])

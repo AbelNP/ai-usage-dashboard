@@ -88,3 +88,13 @@ class FreeResetRankTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HigherIsBetterTests(unittest.TestCase):
+    def test_remaining_ratio_not_treated_as_used(self):
+        from quota_monitor.providers.base import Metric, ProviderResult
+        res = ProviderResult("X", metrics=[Metric("剩餘", "80%", 0.8, higher_is_better=True),
+                                           Metric("每週（已使用）", "30%", 0.3)])
+        r = ranking.rank_one("x", "X", res)
+        self.assertEqual(r.remaining_text, "70%")  # 以用得比較多的「每週已使用 30%」為準
+        self.assertEqual(r.basis, "每週")

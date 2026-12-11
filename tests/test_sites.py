@@ -19,7 +19,7 @@ class SitesTest(unittest.TestCase):
         self.assertEqual(web_reader.HOME_URLS["claude"], "https://claude.ai/")
         self.assertEqual(web_reader.UPGRADE_MEANS_FREE, {"qwen"})
         self.assertEqual({k for k, a in ADAPTERS.items() if a.parse},
-                         {"antigravity", "chatgpt", "claude", "grok", "notebook", "manus"})
+                         {"antigravity", "chatgpt", "claude", "grok", "higgsfield", "notebook", "manus"})
 
     def test_notebook_plan_from_upgrade(self):
         self.assertEqual(web_reader.detect_plan("notebook", "升級至 Google AI Ultra：享有 AI Pro 方案 5 倍用量"),

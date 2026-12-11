@@ -751,6 +751,8 @@ def apply_credit_total(res: ProviderResult, total: float, daily: float = 0) -> N
         detail = f"（每日 {daily:,.0f}＋每月 {monthly:,.0f}）" if daily > 0 else ""
         res.metrics[i] = Metric("點數（已使用）", f"{used:,.0f} / {total:,.0f}", used / total,
                                 hint=f"剩餘 {left:,.0f} 點{detail}")
+        # 已經換算成「已使用 / 總點數」：網站自己的「點數池剩餘 %」就重複了，不再另外列
+        res.metrics = [x for x in res.metrics if x.label != "點數池（剩餘）"]
         return
 
 

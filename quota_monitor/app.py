@@ -882,6 +882,8 @@ class App(tk.Tk):
                         self.pending.discard(key)
                     self.cards[key].show_result(res)
                 elif kind == "web":
+                    # 先用網站專屬解析，再套用設定（每週重設、每月點數…）：反過來的話，設定的換算會被解析結果蓋掉
+                    parsed = web_reader.apply_site_parser(res, key)
                     wr = self.settings["web"].get("weekly_reset", {}).get(key)
                     if wr and wr.get("time"):
                         try:
@@ -904,7 +906,6 @@ class App(tk.Tk):
                     if key == "antigravity" and self.agy_fail_reason and not res.raw.get("source"):
                         res.notes.insert(0, f"agy 指令讀取失敗（{self.agy_fail_reason}），改用瀏覽器讀取。")
                         self.agy_fail_reason = ""
-                    parsed = web_reader.apply_site_parser(res, key)
                     plan = self.settings["web"]["sites"].get(key, {}).get("plan", "")
                     web_reader.apply_plan(res, key, plan)
                     web_reader.apply_offers(res, key)
@@ -1421,7 +1422,8 @@ class App(tk.Tk):
             dot = tk.Canvas(top, width=10, height=10, bg="#FFFFFF", highlightthickness=0)
             dot.create_oval(1, 1, 9, 9, fill=diagnose.HEALTH[card.health if card else "idle"][0], outline="")
             dot.pack(side="left", padx=(0, 4))
-            ttk.Label(top, text=r.name, style="OverviewName.TLabel").pack(side="left")
+            # 舊資料用黃色燈號表示就好，名稱不加「（舊資料）」，格子才放得下
+            ttk.Label(top, text=r.name.replace("（舊資料）", ""), style="OverviewName.TLabel").pack(side="left")
             ttk.Label(top, text=r.remaining_text if r.remaining is not None else
                       ("讀不到" if r.tier == "未讀取" else r.tier),
                       style="OverviewValue.TLabel", foreground=color).pack(side="right")

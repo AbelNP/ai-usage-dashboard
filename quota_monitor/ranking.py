@@ -132,8 +132,10 @@ def rank_one(key: str, name: str, res: Optional[ProviderResult], now: Optional[d
     metrics = res.metrics
     limits = [(i, m) for i, m in enumerate(metrics) if m.ratio is not None and m.label != "方案"]
     if limits:
-        i, worst = max(limits, key=lambda x: x[1].ratio)
-        remaining = max(0.0, 1.0 - float(worst.ratio))
+        # ratio 的意思看 higher_is_better：False＝已使用比例；True＝剩餘比例（例如 Higgsfield 的點數池 74%）
+        used = lambda m: (1.0 - float(m.ratio)) if m.higher_is_better else float(m.ratio)  # noqa: E731
+        i, worst = max(limits, key=lambda x: used(x[1]))
+        remaining = max(0.0, 1.0 - used(worst))
         reset_text, hrs = _find_reset(metrics, i, now)
         basis = worst.label.replace("（已使用）", "").replace("(used)", "").strip() or "總用量"
         score = remaining
