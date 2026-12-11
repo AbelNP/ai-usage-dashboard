@@ -601,7 +601,10 @@ class SettingsDialog(tk.Toplevel):
             web["browser"] = self.BROWSERS[self.web_browser.get()]
             web["headless"] = bool(self.web_headless.get())
             for key, (en, url, plan) in self.web_vars.items():
-                web["sites"][key] = {"enabled": bool(en.get()), "url": url.get().strip(),
+                u = url.get().strip()
+                # 和預設網址一樣就存空白：之後預設網址更新時會自動跟著換
+                web["sites"][key] = {"enabled": bool(en.get()),
+                                     "url": "" if u == web_reader.DEFAULT_SITES[key]["url"] else u,
                                      "plan": plan.get().strip()}
             config.save_settings(self.settings)
         except Exception as exc:  # noqa: BLE001

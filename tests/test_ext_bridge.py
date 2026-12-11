@@ -291,6 +291,46 @@ class RealExtensionTests(unittest.TestCase):
         self.assertTrue(any(lbl == "點數重設" for lbl, _ in fv), fv)
         self.assertIn("用 RPC 直接讀到用量", flow.raw.get("click_log", ""))
 
+    def test_claude_sidebar_then_reload(self):
+        """Claude：第一次只有側邊欄（很長但沒有用量），在背景重新載入後讀到，不切到前景。"""
+        from playwright.sync_api import sync_playwright
+        from test_web_reader import CLAUDE_LOADS
+
+        CLAUDE_LOADS.clear()
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), SiteHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        sites = [("claude", "Claude 訂閱", f"http://127.0.0.1:{srv.server_port}/claude-slow")]
+        ext = str(ext_bridge.bundled_extension_dir())
+        c = Collector()
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                tempfile.mkdtemp(), executable_path=os.environ["TEST_CHROMIUM_PATH"], headless=False,
+                args=[f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
+            try:
+                keep = ctx.pages[0] if ctx.pages else ctx.new_page()
+                if not ctx.service_workers:
+                    ctx.wait_for_event("serviceworker", timeout=15_000)
+                bridge = ext_bridge.Bridge(opener=lambda u: ctx.new_page().goto(u), ports=())
+                started = time.time()
+                bridge.start(sites, "chrome", c.on_result, c.on_done)
+                for _ in range(160):
+                    if c.done.is_set():
+                        break
+                    keep.wait_for_timeout(500)
+                print(f"\n  Claude 重新載入後讀到，花了 {time.time() - started:.0f} 秒")
+                bridge.shutdown()
+            finally:
+                ctx.close()
+                srv.shutdown()
+        self.assertTrue(c.done.is_set(), "擴充功能沒有完成")
+        res = c.results["claude"]
+        log = res.raw.get("click_log", "")
+        self.assertIn("在背景重新載入", log, (log, res.raw.get("page_text", "")[:200]))
+        self.assertIn("重新載入後讀到了", log)
+        self.assertNotIn("切到前景", log)
+        self.assertIn("51%", [m.value for m in res.metrics], res.metrics)
+        self.assertEqual(len(CLAUDE_LOADS), 2)
+
     def test_chatgpt_reset_api(self):
         """ChatGPT：在網頁裡呼叫 wham/rate-limit-reset-credits 讀免費重設（畫面只畫出一張也讀得到兩張）。"""
         from playwright.sync_api import sync_playwright

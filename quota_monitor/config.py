@@ -21,7 +21,7 @@ except ImportError:  # pragma: no cover
 SERVICE = "AIQuotaMonitor"
 SECRET_FIELDS = ("api_key", "admin_key")
 
-SCHEMA = 7  # 7：Google Flow 每日＋每月點數、Higgsfield 每月重設；6：Higgsfield 每月點數改為 1000；2：API 只保留 DeepSeek、改用 Chrome；3：預設用擴充功能；4、5：ChatGPT 改讀用量頁
+SCHEMA = 8  # 8：Manus 改開「用量與計費」； 7：Google Flow 每日＋每月點數、Higgsfield 每月重設；6：Higgsfield 每月點數改為 1000；2：API 只保留 DeepSeek、改用 Chrome；3：預設用擴充功能；4、5：ChatGPT 改讀用量頁
 
 DEFAULT_SETTINGS = {
     "schema": SCHEMA,
@@ -110,6 +110,10 @@ def _migrate(settings: dict, schema: int) -> dict:
         web.setdefault("credit_totals", {}).setdefault("flow", 1000)
         web.setdefault("credit_daily", {}).setdefault("flow", 50)
         web.setdefault("monthly_reset", {}).setdefault("higgsfield", {"day": 27, "time": "02:19"})
+    if schema < 8:
+        manus = settings["web"]["sites"].get("manus")
+        if manus and manus.get("url") in ("https://manus.im/app", "https://manus.im/app/"):
+            manus["url"] = ""  # 空白＝使用新的預設網址（直接打開用量與計費）
     settings["schema"] = SCHEMA
     return settings
 

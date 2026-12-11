@@ -48,7 +48,7 @@ DEFAULT_SITES = {
     # 「設定 → 我的訂閱」：方案（Free／Moderato…）、總使用量與重置時間
     "kimi": {"name": "Kimi", "color": "#1F1F1F", "url": "https://kimi.ai/settings/subscription"},
     # 「設定 → 用量與計費」：積分、免費點數、每日刷新積分（免費版每天 16:00 刷新為 300）
-    "manus": {"name": "Manus 積分", "color": "#2B2B2B", "url": "https://manus.im/app"},
+    "manus": {"name": "Manus 積分", "color": "#2B2B2B", "url": "https://manus.im/app#settings/usage"},
 }
 
 # 卡片「開啟」按鈕：用平常的瀏覽器打開各服務的首頁（聊天頁），不是用量頁
@@ -616,6 +616,27 @@ def parse_manus(text: str) -> list[Metric]:
                 break
             if "剩餘積分" in seen:
                 break
+        return out
+    # 「用量與計費」：積分（含免費點數）＋每日刷新積分＝首頁顯示的總數
+    by = {m.label: m for m in out}
+    credits, daily = by.get("剩餘積分"), by.get("每日刷新積分")
+    if credits and daily:
+        num = lambda m: int(re.match(r"[\d,]+", m.value).group(0).replace(",", ""))
+        total = num(credits) + num(daily)
+        credits.label = "　└ 積分"
+        if free := by.get("其中免費點數"):
+            credits.hint = f"其中免費點數 {free.value}"
+            out.remove(free)
+        tm = re.search(r"\d{1,2}:\d{2}", daily.hint)
+        cm = re.search(r"\d[\d,]*", re.sub(r"\d{1,2}:\d{2}", "", daily.hint))
+        if tm and cm:
+            cap, left = int(cm.group(0).replace(",", "")), num(daily)
+            if cap >= left:
+                daily.value = f"剩 {left:,} / {cap:,} 點"
+                daily.ratio = (cap - left) / cap if cap else None
+                daily.hint = f"每天 {tm.group(0)} 刷新為 {cap:,}"
+        daily.label = "　└ 每日刷新積分"
+        out.insert(0, Metric("剩餘積分（合計）", f"{total:,} 點"))
     return out
 
 

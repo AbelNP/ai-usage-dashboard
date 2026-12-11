@@ -191,6 +191,10 @@ class Handler(BaseHTTPRequestHandler):
             body, status, extra = HTML_NB_RPC, 200, {}
         elif self.path == "/ag":
             body, status, extra = HTML_AG, 200, {}
+        elif self.path == "/claude-slow":
+            # 第一次只有側邊欄（文字很長、沒有用量），重新載入後才有用量
+            CLAUDE_LOADS.append(1)
+            body, status, extra = (CLAUDE_SIDEBAR if len(CLAUDE_LOADS) == 1 else CLAUDE_FULL), 200, {}
         elif self.path == "/chatgpt-usage":
             body, status, extra = CHATGPT_PAGE, 200, {}
         elif self.path == "/api/auth/session":
@@ -217,6 +221,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
+
+
+CLAUDE_LOADS: list = []
+CLAUDE_SIDEBAR = ("<html><body><nav>導覽 新增 搜尋 專案 成品 最近項目 " +
+                  " ".join(f"<p>範例對話標題第 {i} 則，討論一些日常問題與工作上的安排</p>" for i in range(20)) +
+                  "</nav></body></html>")
+CLAUDE_FULL = CLAUDE_SIDEBAR.replace("</nav>", "</nav><main><h2>方案用量限制</h2><p>目前工作階段</p><p>於 下午3:00 重設</p>"
+                                     "<p>已使用 51%</p><p>本週</p><p>星期一上午9:00 重設</p><p>已使用 24%</p>"
+                                     "<p>上限重設</p></main>")
 
 
 # ChatGPT 用量頁（畫面上只畫出一張重設卡）＋免費重設 API（兩張）
@@ -527,8 +540,17 @@ class ExtractTests(unittest.TestCase):
         web_reader.apply_site_parser(res, "manus")
         web_reader.apply_plan(res, "manus")
         got = [(m.label, m.value) for m in res.metrics]
-        self.assertEqual(got, [("方案", "免費方案"), ("剩餘積分", "1,000 點"), ("其中免費點數", "1,000 點"),
-                               ("每日刷新積分", "300 點（每天 16:00）")])
+        self.assertEqual(got, [("方案", "免費方案"), ("剩餘積分（合計）", "1,300 點"), ("　└ 積分", "1,000 點"),
+                               ("　└ 每日刷新積分", "剩 300 / 300 點")])
+        # 實際畫面：積分 1,000、每日刷新積分 247（每天 16:00 刷新為 300）
+        text = ("免費\n升級\n積分\n1,000\n免費點數\n1,000\n每日刷新積分\n247\n每天 16:00 刷新為 300")
+        res = web_reader.result_from_text("Manus", url, url, text)
+        web_reader.apply_site_parser(res, "manus")
+        ms = {m.label: m for m in res.metrics}
+        self.assertEqual(ms["剩餘積分（合計）"].value, "1,247 點")
+        self.assertEqual(ms["　└ 積分"].hint, "其中免費點數 1,000 點")
+        self.assertEqual((ms["　└ 每日刷新積分"].value, ms["　└ 每日刷新積分"].hint), ("剩 247 / 300 點", "每天 16:00 刷新為 300"))
+        self.assertAlmostEqual(ms["　└ 每日刷新積分"].ratio, 53 / 300)
         self.assertFalse([n for n in res.notes if "沒有顯示" in n])
         # 首頁（沒打開用量與計費）：左下角「免費計畫／升級／1,247」
         home = ("新建任務\nCtrl+⇧+O\n資料庫\n任務\n請介紹某工具\n1\n賺取 2,500 點數\n每邀請一位好友\nAlex Chen\n"
@@ -542,9 +564,9 @@ class ExtractTests(unittest.TestCase):
         res = web_reader.result_from_text("Manus", url, url, en)
         web_reader.apply_site_parser(res, "manus")
         got = dict((m.label, m.value) for m in res.metrics)
-        self.assertEqual(got.get("剩餘積分"), "2,350 點")
-        self.assertEqual(got.get("其中免費點數"), "350 點")
-        self.assertEqual(got.get("每日刷新積分"), "300 點（每天 16:00）")
+        self.assertEqual(got.get("剩餘積分（合計）"), "2,650 點")
+        self.assertEqual(got.get("　└ 積分"), "2,350 點")
+        self.assertEqual(got.get("　└ 每日刷新積分"), "剩 300 / 300 點")
 
     def test_qwen_free(self):
         text = ("設定\n通用\n用量\n帳單\n用量\n升級\nAgent 用量\n影片積分\n方案額度\n"

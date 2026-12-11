@@ -16,7 +16,15 @@ const EXPECT_TEXT = {
 // 沒出現就一直等到 30 秒，還是沒有就重新載入分頁再等一次
 const MUST_TEXT = {
   antigravity: "limit\\s+remaining|fully refresh|models?\\s*(&|and)\\s*usage|模型與用量|剩餘",
+  // Claude、Grok：左邊欄位（對話清單）常常比用量區塊早出現很多，文字很長但沒有用量
+  claude: "已使用\\s*\\d{1,3}\\s*%|\\d{1,3}\\s*%\\s*(used|已使用)",
+  grok: "\\d{1,3}\\s*%",
 };
+// 這些網站不能用「文字超過 400 字」當作讀完（側邊欄就很長）；只有跳到登入頁才不硬等
+const MUST_STRICT = { claude: true, grok: true };
+// 讀不到時先在背景重新載入（不打擾你），還是不行才切到前景
+const BG_RELOAD_FIRST = { claude: true, grok: true };
+const LOGIN_URL_RE = /\/(login|signin|sign-in|sign_in|auth)\b|accounts\.google\.com|i\/flow\/login/i;
 // 已經打開用量視窗的判斷（看到這些字才算完成；不能只看「%」，首頁其他地方也可能有百分比）
 const CLICK_DONE = {
   notebook: "用量與限制|用量和限制|usage (and|&) limits|目前\\s*AI\\s*用量|每週上限",
@@ -742,8 +750,22 @@ async function readSite(site) {
     let captured = false;
     // 背景分頁的畫面會被瀏覽器暫停繪製，有些網站（Antigravity）要切到前景看過才會畫出來：
     // 第 1 次在背景等 10 秒；還是只有外框就把分頁切到前景再等；最後才在前景重新載入一次。讀完切回原本的分頁
-    for (let attempt = 0; attempt < (mustRe ? 3 : 1); attempt++) {
-    if (attempt === 1) {
+    // Claude、Grok：第 2 次先在背景重新載入（第二次通常很快），第 3 次才切到前景
+    let curUrl = site.url;
+    const satisfied = (p) => !!p && (mustRe.test(p.text) || (!MUST_STRICT[site.key] && p.text.length > 400) ||
+      LOGIN_URL_RE.test(curUrl));
+    const plan = !mustRe ? ["bg"] : BG_RELOAD_FIRST[site.key] ? ["bg", "bg-reload", "fg"] : ["bg", "fg", "fg-reload"];
+    const WAIT = { bg: 12000, "bg-reload": 20000, fg: 15000, "fg-reload": 30000 };
+    for (let attempt = 0; attempt < plan.length; attempt++) {
+    const step = plan[attempt];
+    if (step === "bg-reload") {
+      loadLog.push("背景分頁還沒出現用量（" + (page ? page.text.replace(/\s+/g, " ").slice(0, 40) : "沒有文字") + "…），在背景重新載入");
+      try {
+        await chrome.tabs.reload(tab.id);
+        await waitLoaded(tab.id, 45000);
+        await sleep(2000);
+      } catch (e) { loadLog.push("重新載入失敗：" + String((e && e.message) || e)); break; }
+    } else if (step === "fg") {
       fgRelease = await acquireExclusive();
       loadLog.push("背景分頁只讀到外框（" + (page ? page.text.replace(/\s+/g, " ").slice(0, 60) : "沒有文字") + "）");
       try {
@@ -752,7 +774,7 @@ async function readSite(site) {
         await chrome.tabs.update(tab.id, { active: true });
         await sleep(1500);
       } catch (e) { loadLog.push("切到前景失敗：" + String((e && e.message) || e)); break; }
-    } else if (attempt === 2) {
+    } else if (step === "fg-reload") {
       loadLog.push("切到前景仍只有外框，重新載入");
       try {
         await chrome.tabs.update(tab.id, { active: true });
@@ -763,12 +785,13 @@ async function readSite(site) {
     }
     let prevText = null;
     let stable = 0;
-    const end = Date.now() + (mustRe && attempt === 0 ? 10000 : mustRe && attempt === 1 ? 15000 : 30000);
+    const end = Date.now() + (mustRe ? (step === "bg" && !MUST_STRICT[site.key] ? 10000 : WAIT[step]) : 30000);
     const expectUntil = Date.now() + 12000;
     while (Date.now() < end) {
       try {
         page = await grab(tab.id, !!mustRe);
         lastErr = "";
+        try { curUrl = (await chrome.tabs.get(tab.id)).url || curUrl; } catch (e) { /* 分頁已關閉 */ }
         if (CAPTURES[site.key]) {
           // 網頁自己呼叫的用量 API 已經回來了：直接用它，不用等畫面
           const capText = await readCaptured(tab.id, CAPTURES[site.key]);
@@ -788,7 +811,7 @@ async function readSite(site) {
           Date.now() < expectUntil) ready = false;
       // 必要的文字還沒出現：不算讀完，繼續等（不管文字有沒有變）
       // （頁面已經有很多文字只是沒有關鍵字，例如登入頁：照一般規則處理，不硬等）
-      const missing = mustRe && !(page && (mustRe.test(page.text) || page.text.length > 400));
+      const missing = mustRe && !satisfied(page);
       if (page && page.text === prevText && !missing) {
         stable += 1;
         // 有數字：連續 3 次（約 3 秒）都一樣就讀；沒有數字（免費方案、登入頁）：多等一下，連續 5 次都一樣才放棄
@@ -799,11 +822,12 @@ async function readSite(site) {
       prevText = page ? page.text : null;
       await sleep(1500);
     }
-    if (!(mustRe && !(page && (mustRe.test(page.text) || page.text.length > 400)))) break;
+    if (!mustRe || satisfied(page)) break;
     }
     if (backTo !== null || loadLog.some((x) => x.startsWith("背景分頁"))) {
       const got = mustRe && page && mustRe.test(page.text);
-      loadLog.push(got ? "切到前景後讀到了" : "切到前景後仍只有外框");
+      const how = backTo !== null ? "切到前景後" : "重新載入後";
+      loadLog.push(got ? how + "讀到了" : how + "仍沒有用量");
     }
     if (backTo !== null) {
       try { await chrome.tabs.update(backTo, { active: true }); } catch (e) { /* 原本的分頁已關閉 */ }
