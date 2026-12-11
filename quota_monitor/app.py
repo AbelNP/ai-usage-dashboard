@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from tkinter import messagebox, ttk
 
 from . import __version__
-from . import agy_cli, config, ext_bridge, help_text, links, ranking, web_reader
+from . import agy_cli, config, ext_bridge, help_text, links, ranking, web_cache, web_reader
 from .providers import PROVIDERS
 from .providers.base import Metric, ProviderResult, describe_error
 
@@ -29,6 +29,7 @@ STATUS_TEXT = {
     "disabled": ("● 已停用", "#80868B"),
     "nodata": ("● 讀不到資料", "#E37400"),
     "free": ("● 免費方案", "#1A73E8"),
+    "stale": ("● 舊資料", "#B06000"),
 }
 DONUT_COLORS = ["#F29900", "#12B5CB", "#1A73E8", "#9334E6", "#E8710A", "#D01884", "#188038", "#A142F4"]
 UNUSED_COLOR = "#E3E5E8"
@@ -86,6 +87,13 @@ class ProviderCard(ttk.Frame):
         self.body.pack(fill="both", expand=True)
         self.footer = ttk.Label(self, text="", style="Note.TLabel", wraplength=320, justify="left")
         self.footer.pack(fill="x", pady=(8, 0))
+        # 資料來源／可靠度／更新時間／狀態：讓人知道這張卡片的數字有多可信
+        self.prov = ttk.Frame(self, style="Inner.TFrame")
+        self.prov.pack(fill="x", pady=(6, 0))
+        self.prov_text = ttk.Label(self.prov, text="", style="Note.TLabel", justify="left", wraplength=320)
+        self.prov_text.pack(anchor="w")
+        self.prov_state = ttk.Label(self.prov, text="", style="Note.TLabel")
+        self.prov_state.pack(anchor="w")
         self.time_label = ttk.Label(self, text="", style="Note.TLabel")
         self.time_label.pack(anchor="e")
         self.bind("<Configure>", self._rewrap)
@@ -93,6 +101,7 @@ class ProviderCard(ttk.Frame):
     def _rewrap(self, event) -> None:
         wrap = max(200, event.width - 30)
         self.footer.configure(wraplength=wrap)
+        self.prov_text.configure(wraplength=wrap)
         for child in self.body.winfo_children():
             if isinstance(child, ttk.Label) and str(child.cget("style")) in ("Error.TLabel", "Note.TLabel"):
                 child.configure(wraplength=wrap)
@@ -120,6 +129,8 @@ class ProviderCard(ttk.Frame):
             status = "free"
         elif self.is_web and status == "empty":
             status = "nodata"
+        if (res.raw or {}).get("provenance", {}).get("cached") if isinstance(res.raw, dict) else False:
+            status = "stale"
         self.set_status(status)
         self._clear()
         self.body.columnconfigure(1, weight=1)
@@ -143,7 +154,33 @@ class ProviderCard(ttk.Frame):
         if res.status == "empty" and not self.is_web:
             notes.append("不知道怎麼取得金鑰？按右上角「❓ 使用說明」。")
         self.footer.configure(text="\n".join("ℹ\u00a0" + n for n in notes))
-        self.time_label.configure(text="更新於 " + res.fetched_at.strftime("%Y-%m-%d %H:%M:%S"))
+        self.time_label.configure(text="" if self.is_web else "更新於 " + res.fetched_at.strftime("%Y-%m-%d %H:%M:%S"))
+        self.refresh_age()
+
+    def refresh_age(self) -> None:
+        """更新「最後更新：幾分鐘前」和 Live／Stale（每分鐘呼叫一次）。"""
+        res = self.result
+        if res is None:
+            return
+        if not self.is_web:
+            self.prov_text.configure(text="來源：官方 API　可靠度：高")
+            self.prov_state.configure(text="")
+            return
+        prov = res.raw.get("provenance", {}) if isinstance(res.raw, dict) else {}
+        if not prov:
+            self.prov_text.configure(text="")
+            self.prov_state.configure(text="")
+            return
+        level = prov.get("level", "low")
+        why = {"high": "網站 API 的結構化資料", "medium": "專用解析讀畫面文字",
+               "low": "通用擷取讀畫面文字，網站改版時可能讀錯"}[level]
+        lines = [("來源：上次成功讀取的快取（" + prov.get("source", "") + "）") if prov.get("cached")
+                 else "來源：" + prov.get("source", ""),
+                 f"可靠度：{web_cache.LEVELS[level]}（{why}）",
+                 f"最後更新：{web_cache.age_text(res.fetched_at)}（{res.fetched_at.strftime('%m-%d %H:%M')}）"]
+        self.prov_text.configure(text="\n".join(lines))
+        text, color = web_cache.state(res)
+        self.prov_state.configure(text="狀態：" + text, foreground=color)
 
     def _add_donut(self, row: int, m: Metric) -> int:
         """用量分配：甜甜圈圖＋圖例。m.ratio 有值時，圖中間是總共已使用，灰色是未使用。"""
@@ -237,6 +274,13 @@ class ProviderCard(ttk.Frame):
             if self.result.notes:
                 parts.append("【說明】\n" + "\n".join(self.result.notes))
             raw = self.result.raw
+            prov = raw.get("provenance") if isinstance(raw, dict) else None
+            if prov:
+                parts.append("【資料來源】\n" + str(prov.get("source", "")) + "\n可靠度："
+                             + web_cache.LEVELS.get(prov.get("level", "low"), "低")
+                             + ("（上次成功讀取的快取）" if prov.get("cached") else ""))
+            if isinstance(raw, dict) and isinstance(raw.get("last_attempt"), dict):
+                raw = raw["last_attempt"]  # 快取卡片：顯示這次失敗讀取的內容
             if "page_text" in raw:
                 parts.append(f"【網址】\n{raw.get('url')}\n實際停留：{raw.get('final_url')}")
                 parts.append("【讀到的頁面文字】\n" + raw["page_text"])
@@ -684,6 +728,8 @@ class App(tk.Tk):
         self._update_statusbar()
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self._load_web_cache()
+        self.after(60_000, self._tick_ages)
         self.after(150, self._poll)
         self.after(300, self.refresh_all)
         if not self.settings.get("help_shown"):
@@ -786,11 +832,24 @@ class App(tk.Tk):
                     if key == "antigravity" and self.agy_fail_reason and not res.raw.get("source"):
                         res.notes.insert(0, f"agy 指令讀取失敗（{self.agy_fail_reason}），改用瀏覽器讀取。")
                         self.agy_fail_reason = ""
-                    web_reader.apply_site_parser(res, key)
+                    parsed = web_reader.apply_site_parser(res, key)
                     plan = self.settings["web"]["sites"].get(key, {}).get("plan", "")
                     web_reader.apply_plan(res, key, plan)
                     web_reader.apply_offers(res, key)
                     web_reader.apply_free_resets(res)
+                    res.raw["provenance"] = web_cache.describe(res, key, self._web_mode(), parsed)
+                    # 卡片下方已經寫出來源和可靠度：不再重複「從頁面文字自動擷取」
+                    res.notes = [n for n in res.notes if "從頁面文字自動擷取" not in n]
+                    if web_cache.is_good(res):
+                        web_cache.save(key, res)
+                    elif res.errors or not res.metrics:
+                        # 這次讀不到：改顯示上次成功的數字，明確標成 Stale
+                        reason = (res.errors or res.notes or ["讀不到用量"])[0]
+                        stale = web_cache.cached_result(key, why=f"這次讀取失敗（{reason[:60]}）。")
+                        if stale is not None:
+                            stale.errors = list(res.errors)
+                            stale.raw["last_attempt"] = res.raw
+                            res = stale
                     self.web_cards[key].show_result(res)
                     self._update_ranking_hint()
                     self._update_deadline_bar()
@@ -937,6 +996,18 @@ class App(tk.Tk):
         ttk.Button(btns, text="取消", command=win.destroy).pack(side="right")
         ttk.Button(btns, text="確定", command=save).pack(side="right", padx=6)
         win.grab_set()
+
+    def _load_web_cache(self) -> None:
+        """程式剛開：先顯示上次成功讀取的數字（標成 Stale），按「讀取」後才換成即時資料。"""
+        for key, card in self.web_cards.items():
+            if self._site_enabled(key) and (res := web_cache.cached_result(key, why="程式剛啟動，還沒重新讀取。")):
+                card.show_result(res)
+        self._update_deadline_bar()
+
+    def _tick_ages(self) -> None:
+        for card in list(self.web_cards.values()) + list(self.cards.values()):
+            card.refresh_age()
+        self.after(60_000, self._tick_ages)
 
     def _web_mode(self) -> str:
         return self.settings["web"].get("mode") or "extension"
@@ -1137,7 +1208,12 @@ class App(tk.Tk):
             self.links_menu.grab_release()
 
     def _ranks(self) -> list:
-        entries = [(k, site["name"], self.web_cards[k].result)
+        def name(k: str, site: dict) -> str:
+            res = self.web_cards[k].result
+            cached = isinstance(getattr(res, "raw", None), dict) and res.raw.get("provenance", {}).get("cached")
+            return site["name"] + ("（舊資料）" if cached else "")
+
+        entries = [(k, name(k, site), self.web_cards[k].result)
                    for k, site in web_reader.DEFAULT_SITES.items() if k in self.web_cards and self._site_enabled(k)]
         return ranking.rank_all(entries)
 
