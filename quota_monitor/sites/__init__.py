@@ -1,0 +1,50 @@
+"""各 AI 網站的 adapter：一個網站一個檔案，網站改版時只要改那一個檔案。
+
+每個 adapter（SiteAdapter）放：
+- 名稱、顏色、用量頁網址（url）、「開啟」按鈕用的首頁（home）
+- plans：付費方案名稱的比對規則（整行比對）
+- parse：這個網站專屬的用量解析（沒有就用 web_reader 的通用擷取）
+- detect_plan：網站專屬的方案判斷（例如 Notebook 從「升級至 X」推回目前方案）
+- upgrade_means_free：頁面有「升級」按鈕就代表是免費方案（例如 Qwen）
+
+共用的文字解析、日期／倒數解析、點數處理留在 web_reader.py。
+擴充功能裡各網站的讀法（RPC、API、點開選單）在 chrome_extension/background.js。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Callable
+
+# 方案名稱後面可以接「方案」「plan」「訂閱」「會員」等字
+PLAN_SUFFIX = r"(?:\s*(?:plan|方案|訂閱|订阅|member|會員))?"
+
+
+@dataclass(frozen=True)
+class SiteAdapter:
+    key: str
+    name: str
+    color: str
+    url: str
+    home: str
+    plans: list = field(default_factory=list)       # [(regex, 顯示格式), ...]
+    parse: Callable | None = None                    # (text) -> list[Metric]
+    detect_plan: Callable | None = None              # (lines) -> str
+    upgrade_means_free: bool = False
+
+
+# 主畫面卡片的預設順序
+ORDER = ("claude", "chatgpt", "grok", "gemini", "antigravity", "notebook", "flow",
+         "higgsfield", "copilot", "perplexity", "qwen", "kimi", "manus")
+
+
+def _load() -> dict[str, SiteAdapter]:
+    from importlib import import_module
+    out = {}
+    for key in ORDER:
+        adapter = import_module(f"{__name__}.{key}").ADAPTER
+        assert adapter.key == key, (key, adapter.key)
+        out[key] = adapter
+    return out
+
+
+ADAPTERS: dict[str, SiteAdapter] = _load()

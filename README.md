@@ -149,12 +149,20 @@ quota_monitor/
   help_text.py           in-app help
   links.py               "Usage pages" menu
   ranking.py             "Which one should I use?" ranking
-  web_reader.py          page-text parsing; dedicated-profile mode (Playwright)
+  web_reader.py          shared page-text parsing (numbers, dates, countdowns, credits);
+                         dedicated-profile mode (Playwright)
+  sites/                 one adapter per AI site (claude.py, chatgpt.py, grok.py, gemini.py,
+                         antigravity.py, flow.py, manus.py, ...): name, URLs, plan names,
+                         and that site's own parser
+  agy_cli.py             Antigravity via `agy usage --json`
+  web_cache.py           card source/reliability and the last-good cache
   ext_bridge.py          extension mode: local server, opening the normal browser
   chrome_extension/      the connector extension (Manifest V3)
   providers/             API providers (DeepSeek, TypeSafe)
 tests/                   unit tests and browser end-to-end tests
 ```
+
+When a site changes its usage page, fix its file under `sites/`; other sites are not affected. To add a site, add `sites/<key>.py` with an `ADAPTER = SiteAdapter(...)` and add the key to `ORDER` in `sites/__init__.py`. Site-specific reading inside the browser (RPC/API calls, opening menus) is in `chrome_extension/background.js`.
 
 To add an API provider, add a module with `fetch(settings, secrets) -> ProviderResult` under `providers/`, and register it in `PROVIDERS` (`providers/__init__.py`) and in `BRAND` and `SettingsDialog.FIELDS` (`app.py`).
 

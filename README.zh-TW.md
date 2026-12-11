@@ -141,7 +141,11 @@ quota_monitor/
   help_text.py           程式內「使用說明」
   links.py               「🌐 用量頁面」選單的網址
   ranking.py             「🏆 建議用哪家」排行
-  web_reader.py          網頁文字解析；專用瀏覽器模式（Playwright）
+  web_reader.py          共用的網頁文字解析（數字、日期、倒數、點數）；專用瀏覽器模式（Playwright）
+  sites/                 每個 AI 網站一個 adapter（claude.py、chatgpt.py、grok.py、gemini.py、
+                         antigravity.py、flow.py、manus.py…）：名稱、網址、方案名稱、該網站專屬的解析
+  agy_cli.py             用 `agy usage --json` 讀 Antigravity
+  web_cache.py           卡片的資料來源／可靠度，以及上次成功讀取的快取
   ext_bridge.py          擴充功能模式：本機伺服器、開啟平常的瀏覽器
   chrome_extension/      「AI Usage Dashboard 連接器」擴充功能（Manifest V3）
   providers/
@@ -153,6 +157,8 @@ tests/test_ranking.py
 tests/test_web_reader.py   設定 TEST_CHROMIUM_PATH 時會用真的瀏覽器測試
 tests/test_ext_bridge.py   同上，會用真的 Chromium 載入擴充功能跑完整流程
 ```
+
+網站改版時只要改 `sites/` 底下那個網站的檔案，不會影響其他網站。要新增網站：加一個 `sites/<key>.py`（裡面放 `ADAPTER = SiteAdapter(...)`），再把 key 加進 `sites/__init__.py` 的 `ORDER`。在瀏覽器裡的讀法（RPC／API、點開選單）在 `chrome_extension/background.js`。
 
 新增服務：在 `providers/` 加一個有 `fetch(settings, secrets) -> ProviderResult` 的模組，
 並登記到 `providers/__init__.py` 的 `PROVIDERS` 與 `app.py` 的 `BRAND`、`SettingsDialog.FIELDS`。
