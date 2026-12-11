@@ -191,6 +191,8 @@ class Handler(BaseHTTPRequestHandler):
             body, status, extra = HTML_NB_RPC, 200, {}
         elif self.path == "/ag":
             body, status, extra = HTML_AG, 200, {}
+        elif self.path in ("/manus-tick", "/manus-home-tick"):
+            body, status, extra = (MANUS_DIALOG if self.path == "/manus-tick" else MANUS_HOME), 200, {}
         elif self.path == "/claude-slow":
             # 第一次只有側邊欄（文字很長、沒有用量），重新載入後才有用量
             CLAUDE_LOADS.append(1)
@@ -223,6 +225,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+# Manus：首頁有每秒跳動的倒數計時（畫面永遠不會完全不動）
+_TICK = ("<p id='cd'>34:05:32</p><script>let n=0;setInterval(()=>{n++;"
+         "document.getElementById('cd').textContent='34:05:'+String(59-n%60).padStart(2,'0')},400)</script>")
+MANUS_HOME = ("<html><body><nav><p>新建任務</p><p>Alex Chen</p><p>免費計畫</p><p>升級</p><p>1,247</p></nav>"
+              "<p>72 小時內每天可獲得 1 份免費簡報</p>" + _TICK + "</body></html>")
+MANUS_DIALOG = MANUS_HOME.replace("</body>", "<div role='dialog'><h2>用量與計費</h2><p>免費</p><p>升級</p>"
+                                  "<p>積分</p><p>1,000</p><p>免費點數</p><p>1,000</p><p>每日刷新積分</p><p>247</p>"
+                                  "<p>每天 16:00 刷新為 300</p></div></body>")
 CLAUDE_LOADS: list = []
 CLAUDE_SIDEBAR = ("<html><body><nav>導覽 新增 搜尋 專案 成品 最近項目 " +
                   " ".join(f"<p>範例對話標題第 {i} 則，討論一些日常問題與工作上的安排</p>" for i in range(20)) +

@@ -291,6 +291,47 @@ class RealExtensionTests(unittest.TestCase):
         self.assertTrue(any(lbl == "點數重設" for lbl, _ in fv), fv)
         self.assertIn("用 RPC 直接讀到用量", flow.raw.get("click_log", ""))
 
+    def test_manus_ticking_countdown(self):
+        """Manus 首頁的倒數每秒在變：不能等「畫面不動」等到逾時。"""
+        from playwright.sync_api import sync_playwright
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), SiteHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_port}"
+        ext = str(ext_bridge.bundled_extension_dir())
+        times: dict = {}
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                tempfile.mkdtemp(), executable_path=os.environ["TEST_CHROMIUM_PATH"], headless=False,
+                args=[f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
+            try:
+                keep = ctx.pages[0] if ctx.pages else ctx.new_page()
+                if not ctx.service_workers:
+                    ctx.wait_for_event("serviceworker", timeout=15_000)
+                for path in ("/manus-tick", "/manus-home-tick"):
+                    c = Collector()
+                    bridge = ext_bridge.Bridge(opener=lambda u: ctx.new_page().goto(u), ports=())
+                    started = time.time()
+                    bridge.start([("manus", "Manus 積分", base + path)], "chrome", c.on_result, c.on_done)
+                    for _ in range(120):
+                        if c.done.is_set():
+                            break
+                        keep.wait_for_timeout(250)
+                    times[path] = (time.time() - started, c.results.get("manus"))
+                    bridge.shutdown()
+            finally:
+                ctx.close()
+                srv.shutdown()
+        print("\n  Manus：用量與計費 %.0f 秒、首頁 %.0f 秒" % (times["/manus-tick"][0], times["/manus-home-tick"][0]))
+        for path, (secs, res) in times.items():
+            self.assertIsNotNone(res, path)
+            self.assertLess(secs, 20, path)
+            web_reader.apply_site_parser(res, "manus")
+        got = {m.label: m.value for m in times["/manus-tick"][1].metrics}
+        self.assertEqual(got.get("剩餘積分（合計）"), "1,247 點", got)
+        got = {m.label: m.value for m in times["/manus-home-tick"][1].metrics}
+        self.assertEqual(got.get("剩餘積分"), "1,247 點", got)
+
     def test_claude_sidebar_then_reload(self):
         """Claude：第一次只有側邊欄（很長但沒有用量），在背景重新載入後讀到，不切到前景。"""
         from playwright.sync_api import sync_playwright

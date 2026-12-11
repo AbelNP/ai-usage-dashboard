@@ -20,6 +20,12 @@ const MUST_TEXT = {
   claude: "已使用\\s*\\d{1,3}\\s*%|\\d{1,3}\\s*%\\s*(used|已使用)",
   grok: "\\d{1,3}\\s*%",
 };
+// 看到這些字就算讀完，不必等畫面完全不動（Manus 首頁有每秒跳動的倒數計時，畫面永遠不會「不動」）
+const DONE_TEXT = {
+  manus: "(每日刷新積分|daily (refresh )?credits?)[\\s\\S]{0,40}?\\d",
+};
+// 判斷「畫面不再變化」時忽略時鐘／倒數（34:05:32 這種每秒都在變的數字）
+const stableKey = (t) => t.replace(/\d{1,2}\s*:\s*\d{2}(\s*:\s*\d{2})?/g, "#");
 // 這些網站不能用「文字超過 400 字」當作讀完（側邊欄就很長）；只有跳到登入頁才不硬等
 const MUST_STRICT = { claude: true, grok: true };
 // 讀不到時先在背景重新載入（不打擾你），還是不行才切到前景
@@ -812,14 +818,15 @@ async function readSite(site) {
       // 必要的文字還沒出現：不算讀完，繼續等（不管文字有沒有變）
       // （頁面已經有很多文字只是沒有關鍵字，例如登入頁：照一般規則處理，不硬等）
       const missing = mustRe && !satisfied(page);
-      if (page && page.text === prevText && !missing) {
+      if (page && DONE_TEXT[site.key] && new RegExp(DONE_TEXT[site.key], "i").test(page.text)) break;
+      if (page && prevText !== null && stableKey(page.text) === prevText && !missing) {
         stable += 1;
         // 有數字：連續 3 次（約 3 秒）都一樣就讀；沒有數字（免費方案、登入頁）：多等一下，連續 5 次都一樣才放棄
         if (stable >= (ready ? 2 : 4)) break;
       } else {
         stable = 0;
       }
-      prevText = page ? page.text : null;
+      prevText = page ? stableKey(page.text) : null;
       await sleep(1500);
     }
     if (!mustRe || satisfied(page)) break;
