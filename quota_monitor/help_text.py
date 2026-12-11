@@ -86,6 +86,9 @@ Google Flow：
   ⚠ 從舊版升級時，請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入（需要 1.11.0 版才能用 API 讀 Flow）。
 
 Antigravity：
+  電腦有裝 Antigravity 的指令工具 agy（命令提示字元打 agy --version 有顯示版本）時，優先執行
+  agy usage --json 讀用量：不必開網頁、不必切分頁，卡片下方會註明「用 Antigravity 官方指令讀取」。
+  沒裝 agy、未登入或指令失敗時，自動改用下面的瀏覽器方法，卡片下方會寫失敗原因。
   讀取網頁版 antigravity.google.com 的「設定 → Models & Usage」。網頁寫的是「剩餘」，卡片換算成已使用：
   Gemini、Claude／GPT 兩組，各有「每週」與「5 小時」上限，並顯示多久後完全恢復；方案顯示 Your plan（例如 Google AI Pro）。
   擴充功能 1.10.0 起改用「旁聽」：網頁打開設定時會自己呼叫用量 API（GetUserQuotaSummary），擴充功能只在網頁裡

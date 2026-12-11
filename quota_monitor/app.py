@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from tkinter import messagebox, ttk
 
 from . import __version__
-from . import config, ext_bridge, help_text, links, ranking, web_reader
+from . import agy_cli, config, ext_bridge, help_text, links, ranking, web_reader
 from .providers import PROVIDERS
 from .providers.base import Metric, ProviderResult, describe_error
 
@@ -655,6 +655,8 @@ class App(tk.Tk):
         self.web_executor = ThreadPoolExecutor(max_workers=1)
         self.web_busy = False
         self.web_cards: dict[str, ProviderCard] = {}
+        self.agy_retry = False
+        self.agy_fail_reason = ""
         self.bridge = ext_bridge.Bridge()
         try:  # 先開好本機伺服器，擴充功能會自己連上，按「讀取」時就不用開分頁、不會把瀏覽器拉到前景
             self.bridge.listen()
@@ -778,6 +780,9 @@ class App(tk.Tk):
                             web_reader.apply_monthly_reset(res, int(mr["day"]), mr["time"])
                         except (ValueError, TypeError):
                             pass
+                    if key == "antigravity" and self.agy_fail_reason and not res.raw.get("source"):
+                        res.notes.insert(0, f"agy 指令讀取失敗（{self.agy_fail_reason}），改用瀏覽器讀取。")
+                        self.agy_fail_reason = ""
                     web_reader.apply_site_parser(res, key)
                     plan = self.settings["web"]["sites"].get(key, {}).get("plan", "")
                     web_reader.apply_plan(res, key, plan)
@@ -790,6 +795,16 @@ class App(tk.Tk):
                     self.web_busy = False
                     if res:
                         messagebox.showerror("網頁讀取", res, parent=self)
+                    if self.agy_retry:
+                        self.agy_retry = False
+                        self.read_web(["antigravity"], use_cli=False)
+                elif kind == "agy_fail":
+                    # agy 指令讀不到：改用原本的瀏覽器讀取（正在讀其他網站就等讀完再補）
+                    self.agy_fail_reason = res
+                    if self.web_busy:
+                        self.agy_retry = True
+                    else:
+                        self.read_web(["antigravity"], use_cli=False)
                 self._update_statusbar()
         except queue.Empty:
             pass
@@ -906,13 +921,31 @@ class App(tk.Tk):
         self.web_busy = True
         return True
 
-    def read_web(self, keys: list[str] | None) -> None:
+    def _read_agy(self) -> bool:
+        """有裝 Antigravity 的 agy 指令就用它讀（背景執行）；回傳 False＝沒裝，照舊用瀏覽器。"""
+        if not self.settings["web"].get("antigravity_cli", True) or not agy_cli.find_agy():
+            return False
+        _key, name, url = self._web_site("antigravity")
+        self.web_cards["antigravity"].set_loading()
+
+        def job():
+            try:
+                self.results.put(("web", "antigravity", agy_cli.read_usage(name, url)))
+            except Exception as exc:  # noqa: BLE001
+                self.results.put(("agy_fail", None, str(exc) or describe_error(exc)))
+
+        threading.Thread(target=job, daemon=True).start()
+        return True
+
+    def read_web(self, keys: list[str] | None, use_cli: bool = True) -> None:
         sites_cfg = self.settings["web"]["sites"]
         if keys is None:
             keys = [k for k in web_reader.DEFAULT_SITES if sites_cfg.get(k, {}).get("enabled", True)]
             for k in web_reader.DEFAULT_SITES:
                 if k not in keys:
                     self.web_cards[k].set_disabled()
+        if use_cli and "antigravity" in keys and self._read_agy():
+            keys = [k for k in keys if k != "antigravity"]
         if not keys or not self._web_start():
             return
         for k in keys:
