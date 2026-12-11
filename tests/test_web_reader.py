@@ -348,6 +348,25 @@ class ExtractTests(unittest.TestCase):
         self.assertIn(("本週（已使用）", "25%"), vals)
         self.assertIn(("完整重設", "12/11 06:00 到期"), vals)
 
+    def test_claude_settings_dialog_duet(self):
+        """Claude 設定視窗的使用量：百分比單獨一行，另有 Claude Duet 的金額額度。"""
+        text = ("設定\n您的使用量\nPro\n進度正常。到星期一重設時，您的額度應仍綽綽有餘。\n目前工作階段\n於 下午2:50 重設\n13%\n"
+                "本週\n星期一上午9:00 重設\n13%\n由我們為您負擔的使用量\n此使用量來自優惠額度，因此不計入您的 5 小時或每週上限。\n"
+                "Claude Duet 額度\n週一上午9:00 重設\n已使用 US$120 / US$500\n涵蓋大部分 Claude Duet 工作。")
+        url = "https://claude.ai/new#settings/usage"
+        res = web_reader.result_from_text("Claude", url, url, text)
+        web_reader.apply_site_parser(res, "claude")
+        web_reader.apply_plan(res, "claude")
+        ms = {m.label: m for m in res.metrics}
+        self.assertEqual(ms["方案"].value, "Claude Pro")
+        self.assertEqual(ms["目前工作階段（已使用）"].value, "13%")
+        self.assertEqual(ms["本週（已使用）"].value, "13%")
+        duet = ms["Claude Duet 額度（已使用）"]
+        self.assertEqual((duet.value, duet.hint), ("US$120 / US$500", "週一上午9:00 重設"))
+        self.assertAlmostEqual(duet.ratio, 0.24)
+        self.assertNotIn("已使用 US$120 / US$500", ms)
+        self.assertNotIn("週一上午9:00 重設", ms)
+
     def test_grok_breakdown_donut(self):
         text = ("Welcome, alex.\nPremium\nRenews Jan 26, 2027\nUpgrade\n72%\nused\nResets Dec 11\n"
                 "Grok Bot 42%\nGrok Build 12%\nImagine 11%\nChat 7%\nWeekly included usage")

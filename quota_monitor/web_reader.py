@@ -26,7 +26,7 @@ from typing import Callable, Optional
 from .providers.base import Metric, ProviderResult
 
 DEFAULT_SITES = {
-    "claude": {"name": "Claude 訂閱", "color": "#D97757", "url": "https://claude.ai/settings/usage"},
+    "claude": {"name": "Claude 訂閱", "color": "#D97757", "url": "https://claude.ai/new#settings/usage"},
     "chatgpt": {"name": "ChatGPT", "color": "#10A37F", "url": "https://chatgpt.com/settings/usage?tab=overview"},
     "grok": {"name": "Grok 訂閱", "color": "#3A3A3A", "url": "https://grok.com/dashboard"},
     "gemini": {"name": "Gemini", "color": "#4285F4", "url": "https://gemini.google.com/usage"},
@@ -556,6 +556,39 @@ def parse_notebook(text: str) -> list[Metric]:
     return out
 
 
+# Claude 設定 → 使用量：百分比單獨一行（13%）；另有「由我們為您負擔的使用量」的金額額度，
+# 例如「Claude Duet 額度／週一上午9:00 重設／已使用 US$0 / US$500」
+CLAUDE_MONEY_RE = re.compile(r"^(?:已使用|used)\s*((?:US)?\$\s*[\d,.]+)\s*/\s*((?:US)?\$\s*[\d,.]+)(?:\s*used)?$", re.I)
+_RESET_LINE_RE = re.compile(r"(重設|重置|resets?)", re.I)
+
+
+def parse_claude(text: str) -> list[Metric]:
+    out = [m for m in extract_metrics(text) if not STORAGE_RE.search(f"{m.label} {m.value}")]
+    for m in out:
+        if m.value.endswith("%") and not m.slices and not re.search(r"已使用|used", m.label, re.I):
+            m.label += "（已使用）"
+    lines = _text_lines(text)
+    for i, line in enumerate(lines):
+        if not (mm := CLAUDE_MONEY_RE.match(line)):
+            continue
+        reset, name = "", ""
+        for prev in reversed(lines[max(0, i - 3):i]):
+            if _RESET_LINE_RE.search(prev) and len(prev) <= 30 and not reset:
+                reset = prev
+            elif 2 <= len(prev) <= 40:
+                name = prev
+                break
+        if not name:
+            continue
+        amount = lambda s: float(re.sub(r"[^\d.]", "", s) or 0)
+        used, total = amount(mm.group(1)), amount(mm.group(2))
+        drop = {line, reset, name}
+        out = [m for m in out if m.label not in drop]
+        out.append(Metric(f"{name}（已使用）", f"{mm.group(1)} / {mm.group(2)}",
+                          used / total if total else None, hint=reset))
+    return out
+
+
 # Manus「用量與計費」：標題一行、數字下一行（「積分／1,000」「免費點數／1,000」「每日刷新積分／300」），
 # 下面再一行「每天 16:00 刷新為 300」
 MANUS_LABELS = (
@@ -640,7 +673,7 @@ def parse_manus(text: str) -> list[Metric]:
     return out
 
 
-SITE_PARSERS: dict[str, Callable[[str], list[Metric]]] = {"antigravity": parse_antigravity,
+SITE_PARSERS: dict[str, Callable[[str], list[Metric]]] = {"antigravity": parse_antigravity, "claude": parse_claude,
                                                          "notebook": parse_notebook,
                                                          "manus": parse_manus}
 

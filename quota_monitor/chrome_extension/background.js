@@ -17,7 +17,7 @@ const EXPECT_TEXT = {
 const MUST_TEXT = {
   antigravity: "limit\\s+remaining|fully refresh|models?\\s*(&|and)\\s*usage|模型與用量|剩餘",
   // Claude、Grok：左邊欄位（對話清單）常常比用量區塊早出現很多，文字很長但沒有用量
-  claude: "已使用\\s*\\d{1,3}\\s*%|\\d{1,3}\\s*%\\s*(used|已使用)",
+  claude: "(工作階段|session|本週|week|已使用|used)[\\s\\S]{0,80}?\\d{1,3}\\s*%",
   grok: "\\d{1,3}\\s*%",
 };
 // 看到這些字就算讀完，不必等畫面完全不動（Manus 首頁有每秒跳動的倒數計時，畫面永遠不會「不動」）
