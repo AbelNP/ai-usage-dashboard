@@ -818,6 +818,7 @@ class App(tk.Tk):
         ttk.Button(bar, text="▶ 全部讀取", command=lambda: self.read_web(None)).pack(side="left")
         ttk.Button(bar, text="🧩 安裝擴充功能", command=self.open_extension_setup).pack(side="left", padx=(6, 0))
         ttk.Button(bar, text="🏆 建議用哪家", command=self.open_ranking).pack(side="left", padx=(6, 0))
+        ttk.Button(bar, text="☑ 選擇項目", command=self.open_site_picker).pack(side="left", padx=(6, 0))
         ttk.Button(bar, text="❓ 這是什麼？", command=lambda: self.open_help("web")).pack(side="left", padx=6)
         self.web_hint = ttk.Label(bar, style="Links.TLabel", background="#F1F3F4", text=self._web_hint())
         self.web_hint.pack(side="left", padx=8)
@@ -855,22 +856,84 @@ class App(tk.Tk):
         outer.bind("<Enter>", bind_wheel)
         outer.bind("<Leave>", unbind_wheel)
         self.web_canvas = canvas
-        cols = 4
-        for i, (key, site) in enumerate(web_reader.DEFAULT_SITES.items()):
+        self.web_grid = grid
+        for key, site in web_reader.DEFAULT_SITES.items():
             card = ProviderCard(grid, key, lambda k: self.read_web([k]), self.font,
                                 name=site["name"], color=site["color"], refresh_text="讀取",
                                 # 按鈕由右往左排：清單順序和畫面相反（畫面：開啟、登入、讀取、詳細）
                                 extra_buttons=[("登入", lambda k=key: self.open_web_login(k)),
                                                ("開啟", lambda k=key: self.open_web_home(k))],
                                 is_web=True)
-            card.grid(row=i // cols, column=i % cols, sticky="nsew", padx=6, pady=6)
             card.footer.configure(text="ℹ 尚未讀取。")
             self.web_cards[key] = card
-        for c in range(cols):
+        for c in range(self.WEB_COLS):
             grid.columnconfigure(c, weight=1, uniform="web")
-        for r in range((len(web_reader.DEFAULT_SITES) + cols - 1) // cols):
-            grid.rowconfigure(r, minsize=250)  # 卡片最少的高度，內容多時會自動加高
+        self._layout_web_cards()
         return tab
+
+    WEB_COLS = 4
+
+    def _site_enabled(self, key: str) -> bool:
+        return self.settings["web"]["sites"].get(key, {}).get("enabled", True)
+
+    def _layout_web_cards(self) -> None:
+        """只把要讀取的項目排在主畫面（取消勾選的項目隱藏，不讀取）。"""
+        grid, cols = self.web_grid, self.WEB_COLS
+        shown = [k for k in web_reader.DEFAULT_SITES if self._site_enabled(k)]
+        for key, card in self.web_cards.items():
+            card.grid_remove()
+        for i, key in enumerate(shown):
+            self.web_cards[key].grid(row=i // cols, column=i % cols, sticky="nsew", padx=6, pady=6)
+        rows = (len(web_reader.DEFAULT_SITES) + cols - 1) // cols
+        for r in range(rows):
+            # 卡片最少的高度，內容多時會自動加高；沒用到的列不佔空間
+            grid.rowconfigure(r, minsize=250 if r < (len(shown) + cols - 1) // cols else 0)
+        if not shown:
+            self.web_empty = getattr(self, "web_empty", None) or ttk.Label(
+                grid, text="目前沒有要讀取的項目：請按上方「☑ 選擇項目」勾選。", style="Note.TLabel")
+            self.web_empty.grid(row=0, column=0, columnspan=cols, sticky="w", padx=10, pady=20)
+        elif getattr(self, "web_empty", None):
+            self.web_empty.grid_remove()
+
+    def open_site_picker(self) -> None:
+        """「☑ 選擇項目」：勾選主畫面要顯示、要讀取的 AI 項目。"""
+        win = tk.Toplevel(self)
+        win.title("選擇要讀取的項目")
+        win.transient(self)
+        win.resizable(False, False)
+        f = ttk.Frame(win, padding=14)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text="勾選要顯示在主畫面、按「全部讀取」時要讀的項目。\n沒勾的項目會隱藏，也不會讀取。",
+                  justify="left").grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
+        vars_: dict[str, tk.BooleanVar] = {}
+        for i, (key, site) in enumerate(web_reader.DEFAULT_SITES.items()):
+            v = tk.BooleanVar(value=self._site_enabled(key))
+            ttk.Checkbutton(f, text=site["name"], variable=v).grid(
+                row=1 + i // 3, column=i % 3, sticky="w", padx=(0, 18), pady=2)
+            vars_[key] = v
+        row = 2 + (len(vars_) - 1) // 3
+        btns = ttk.Frame(f)
+        btns.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(12, 0))
+
+        def set_all(value: bool) -> None:
+            for v in vars_.values():
+                v.set(value)
+
+        def save() -> None:
+            sites = self.settings["web"]["sites"]
+            for key, v in vars_.items():
+                sites.setdefault(key, {})["enabled"] = bool(v.get())
+            config.save_settings(self.settings)
+            self._layout_web_cards()
+            self._update_ranking_hint()
+            self._update_deadline_bar()
+            win.destroy()
+
+        ttk.Button(btns, text="全選", command=lambda: set_all(True)).pack(side="left")
+        ttk.Button(btns, text="全不選", command=lambda: set_all(False)).pack(side="left", padx=6)
+        ttk.Button(btns, text="取消", command=win.destroy).pack(side="right")
+        ttk.Button(btns, text="確定", command=save).pack(side="right", padx=6)
+        win.grab_set()
 
     def _web_mode(self) -> str:
         return self.settings["web"].get("mode") or "extension"
@@ -1072,7 +1135,7 @@ class App(tk.Tk):
 
     def _ranks(self) -> list:
         entries = [(k, site["name"], self.web_cards[k].result)
-                   for k, site in web_reader.DEFAULT_SITES.items() if k in self.web_cards]
+                   for k, site in web_reader.DEFAULT_SITES.items() if k in self.web_cards and self._site_enabled(k)]
         return ranking.rank_all(entries)
 
     def open_ranking(self) -> None:
@@ -1082,7 +1145,7 @@ class App(tk.Tk):
         due = []
         for key, card in self.web_cards.items():
             res = getattr(card, "result", None)
-            if res is not None:
+            if res is not None and self._site_enabled(key):
                 due += [(card.name, n, h) for n, h in web_reader.deadlines(res)]
         due.sort(key=lambda x: x[2])
         if not due:
@@ -1112,6 +1175,7 @@ class App(tk.Tk):
 
     def _after_settings_saved(self) -> None:
         self.web_hint.configure(text=self._web_hint())
+        self._layout_web_cards()
         self.refresh_var.set(self._refresh_label())
         self._schedule_auto()
         self.refresh_all()
