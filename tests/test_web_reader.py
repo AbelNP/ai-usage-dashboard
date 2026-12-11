@@ -367,6 +367,21 @@ class ExtractTests(unittest.TestCase):
         self.assertNotIn("已使用 US$120 / US$500", ms)
         self.assertNotIn("週一上午9:00 重設", ms)
 
+    def test_grok_dashboard(self):
+        text = ("Welcome, alex.\nPremium\nRenews Jan 26, 2027\nUpgrade\n1%\nused\nResets Dec 17, 2026 (UTC)\n"
+                "Grok Bot 1%\nWeekly included usage\nAdditional usage\nAuto top-up\nBuy credits\n$0.00\n"
+                "used this month\nResets Jan 1, 2027 (UTC) · Set monthly limit\nCredit balance\n$12.50\nGrok Build")
+        url = "https://grok.com/dashboard"
+        res = web_reader.result_from_text("Grok", url, url, text)
+        web_reader.apply_site_parser(res, "grok")
+        web_reader.apply_plan(res, "grok")
+        got = [(m.label, m.value, m.hint) for m in res.metrics]
+        self.assertIn(("方案", "Grok Premium", ""), got)
+        self.assertIn(("每週額度（已使用）", "1%", ""), got)
+        self.assertIn(("　└ Grok Bot", "1%", ""), got)
+        self.assertIn(("加購用量（本月）", "$0.00", "2027/1/1 重設（UTC）"), got)
+        self.assertIn(("預付點數餘額", "$12.50", ""), got)
+
     def test_grok_breakdown_donut(self):
         text = ("Welcome, alex.\nPremium\nRenews Jan 26, 2027\nUpgrade\n72%\nused\nResets Dec 11\n"
                 "Grok Bot 42%\nGrok Build 12%\nImagine 11%\nChat 7%\nWeekly included usage")
