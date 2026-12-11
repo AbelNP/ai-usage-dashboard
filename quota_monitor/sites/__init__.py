@@ -37,14 +37,12 @@ ORDER = ("claude", "chatgpt", "grok", "gemini", "antigravity", "notebook", "flow
          "higgsfield", "copilot", "perplexity", "qwen", "kimi", "manus")
 
 
-def _load() -> dict[str, SiteAdapter]:
-    from importlib import import_module
-    out = {}
-    for key in ORDER:
-        adapter = import_module(f"{__name__}.{key}").ADAPTER
-        assert adapter.key == key, (key, adapter.key)
-        out[key] = adapter
-    return out
+# 用一般的 import（不要用 importlib 依名稱載入）：PyInstaller 打包時才找得到這些檔案。
+# 放在最後面：各網站檔案會用到上面的 SiteAdapter、PLAN_SUFFIX。
+from . import (antigravity, chatgpt, claude, copilot, flow, gemini, grok, higgsfield,  # noqa: E402
+               kimi, manus, notebook, perplexity, qwen)
 
-
-ADAPTERS: dict[str, SiteAdapter] = _load()
+_MODULES = {m.ADAPTER.key: m for m in (claude, chatgpt, grok, gemini, antigravity, notebook, flow,
+                                         higgsfield, copilot, perplexity, qwen, kimi, manus)}
+assert set(_MODULES) == set(ORDER), "sites/ 的檔案和 ORDER 對不起來"
+ADAPTERS: dict[str, SiteAdapter] = {key: _MODULES[key].ADAPTER for key in ORDER}
