@@ -49,6 +49,9 @@ QUICK_LINKS = [
     ("Kimi", "#1F1F1F", [
         ("我的訂閱（方案與用量進度）", "https://kimi.ai/settings/subscription"),
     ], "Kimi 的「我的訂閱」頁可看方案、總使用量與重置時間。"),
+    ("Manus", "#2B2B2B", [
+        ("用量與計費（設定 → 用量與計費）", "https://manus.im/app"),
+    ], "Manus 的積分在「設定 → 用量與計費」：總積分、免費點數，以及每日刷新積分（免費版每天 16:00 刷新為 300）。"),
     ("Notebook", "#3D5AFE", [
         ("Gemini Notebook（⚙ 設定 → 用量）", "https://notebook.google.com/"),
     ], "Gemini Notebook 的用量在右上角 ⚙ 設定 → 用量：目前 AI 用量與每週上限。"),

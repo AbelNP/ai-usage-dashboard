@@ -4,7 +4,7 @@
 
 在 Windows 上用圖形介面查詢 AI 服務的額度：
 
-- **📊 網頁額度**：透過你平常的 Chrome（沿用已登入的帳號，需安裝附帶的擴充功能），讀取 Claude、ChatGPT、Grok、Gemini、Google Flow、Antigravity、Gemini Notebook、Copilot、Perplexity、Qwen、Kimi、Higgsfield 訂閱／免費版的用量頁面，按「🏆 建議用哪家」依剩餘額度與重設時間排出現在該優先用哪家，並顯示訂閱方案名稱（例如 Claude Pro、ChatGPT Plus；偵測不到時可在設定手動填寫）。
+- **📊 網頁額度**：透過你平常的 Chrome（沿用已登入的帳號，需安裝附帶的擴充功能），讀取 Claude、ChatGPT、Grok、Gemini、Google Flow、Antigravity、Gemini Notebook、Copilot、Perplexity、Qwen、Kimi、Manus、Higgsfield 訂閱／免費版的用量頁面，按「🏆 建議用哪家」依剩餘額度與重設時間排出現在該優先用哪家，並顯示訂閱方案名稱（例如 Claude Pro、ChatGPT Plus；偵測不到時可在設定手動填寫）。
 - **API 額度**：查詢 DeepSeek 開放平台的 API 帳戶餘額；檢查 TypeSafe（Jev）API 金鑰並列出可用模型。
 - **🔄 免費重設與 ⏰ 期限提醒**：顯示 ChatGPT「用量上限重設」、Claude「完整重設」與 Higgsfield 限時優惠的到期時間；3 天內到期紅色、7 天內橘色，分頁頂端列出最急的項目。
 - **點數換算**：Google Flow（每天 50＋每月 1,000 點）、Higgsfield（每月點數與重設日）換算成已使用比例。

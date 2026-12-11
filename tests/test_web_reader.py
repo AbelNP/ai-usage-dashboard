@@ -480,6 +480,25 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual(res.metrics[1].hint, "5 天 4 小時 後完全恢復")
         self.assertAlmostEqual(res.metrics[4].ratio, 0.3)
 
+    def test_manus(self):
+        text = ("abel\n個人版\n用量與計費\n任務\n網站與遊戲\n電腦\n電話\n免費\n升級\n積分\n1,000\n免費點數\n1,000\n"
+                "每日刷新積分\n300\n每天 16:00 刷新為 300\n積分歷史")
+        url = "https://manus.im/app"
+        res = web_reader.result_from_text("Manus", url, url, text)
+        web_reader.apply_site_parser(res, "manus")
+        web_reader.apply_plan(res, "manus")
+        got = [(m.label, m.value) for m in res.metrics]
+        self.assertEqual(got, [("方案", "免費方案"), ("剩餘積分", "1,000 點"), ("其中免費點數", "1,000 點"),
+                               ("每日刷新積分", "300 點（每天 16:00）")])
+        self.assertFalse([n for n in res.notes if "沒有顯示" in n])
+        en = "Free\nUpgrade\nCredits\n2,350\nFree credits\n350\nDaily refresh credits\n300\nRefreshes to 300 at 16:00 every day"
+        res = web_reader.result_from_text("Manus", url, url, en)
+        web_reader.apply_site_parser(res, "manus")
+        got = dict((m.label, m.value) for m in res.metrics)
+        self.assertEqual(got.get("剩餘積分"), "2,350 點")
+        self.assertEqual(got.get("其中免費點數"), "350 點")
+        self.assertEqual(got.get("每日刷新積分"), "300 點（每天 16:00）")
+
     def test_qwen_free(self):
         text = ("設定\n通用\n用量\n帳單\n用量\n升級\nAgent 用量\n影片積分\n方案額度\n"
                 "Qwen Code、Agent 模式、Coder 和深入研究共享使用額度，不包含一般對話，如需取得更多額度，請升級方案。\n"

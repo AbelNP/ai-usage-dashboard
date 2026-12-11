@@ -3,7 +3,7 @@
 GENERAL = """\
 本程式有兩個分頁：
 
-【📊 網頁額度】Claude、ChatGPT、Grok、Gemini、Google Flow、Antigravity、Gemini Notebook、Copilot、Perplexity、Qwen、Kimi、Higgsfield 的訂閱／免費版額度
+【📊 網頁額度】Claude、ChatGPT、Grok、Gemini、Google Flow、Antigravity、Gemini Notebook、Copilot、Perplexity、Qwen、Kimi、Manus、Higgsfield 的訂閱／免費版額度
   透過你平常的 Chrome（沿用你已經登入的帳號）打開各家用量頁面，讀出百分比、剩餘量、重置時間。
   第一次使用前，要在 Chrome 安裝本程式附的小擴充功能（只需一次，詳見「網頁額度」分頁的說明）。
 
@@ -113,6 +113,12 @@ Gemini Notebook：
   那幾秒 Chrome 上方會出現「已開始對這個瀏覽器進行偵錯」提示列，點完會自動消失（不要按「取消」）。
   卡片的「自動處理紀錄」會寫「用 RPC 直接讀到用量」或「RPC 讀取失敗…改用點選」，可看出用了哪個方法。
   ⚠ 需要擴充功能 1.9.0 版：請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
+
+Manus：
+  讀取 manus.im「設定 → 用量與計費」：剩餘積分、其中的免費點數，以及每日刷新積分與刷新時間
+  （免費版每天 16:00 刷新為 300 點）。方案顯示「免費方案」或 Manus Basic／Plus／Pro。
+  如果卡片讀不到積分，請在 manus.im 打開「用量與計費」後，把網址列的完整網址貼到「設定 → 網頁讀取 → Manus 積分」。
+  ⚠ 需要擴充功能 1.13.0 版：請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
 
 方案名稱：
   • 卡片最上面的「方案」會從頁面文字自動偵測，例如 Claude Pro、ChatGPT Plus、Gemini Pro、

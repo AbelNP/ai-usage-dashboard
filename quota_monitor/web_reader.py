@@ -47,6 +47,8 @@ DEFAULT_SITES = {
     "qwen": {"name": "Qwen", "color": "#615CED", "url": "https://chat.qwen.ai/settings/usage-billing"},
     # 「設定 → 我的訂閱」：方案（Free／Moderato…）、總使用量與重置時間
     "kimi": {"name": "Kimi", "color": "#1F1F1F", "url": "https://kimi.ai/settings/subscription"},
+    # 「設定 → 用量與計費」：積分、免費點數、每日刷新積分（免費版每天 16:00 刷新為 300）
+    "manus": {"name": "Manus 積分", "color": "#2B2B2B", "url": "https://manus.im/app"},
 }
 
 # 卡片「開啟」按鈕：用平常的瀏覽器打開各服務的首頁（聊天頁），不是用量頁
@@ -59,6 +61,7 @@ HOME_URLS = {
     "perplexity": "https://www.perplexity.ai/",
     "qwen": "https://chat.qwen.ai/",
     "kimi": "https://www.kimi.ai/",
+    "manus": "https://manus.im/app",
     "antigravity": "https://antigravity.google.com/",
     "notebook": "https://notebook.google.com/",
     "flow": "https://flow.google.com/",
@@ -433,6 +436,11 @@ PLAN_PATTERNS: dict[str, list[tuple[re.Pattern, Callable[[re.Match], str]]]] = {
         (re.compile(r"^(?:qwen\s+)?(pro|plus|max|ultra|team)" + _PLAN_SUFFIX + "$", re.I),
          lambda m: "Qwen " + m.group(1).title()),
     ],
+    "manus": [
+        (re.compile(r"^(free|免費|免费)$", re.I), lambda m: "免費方案"),
+        (re.compile(r"^(?:manus\s+)?(basic|starter|plus|pro|team|ultra)" + _PLAN_SUFFIX + "$", re.I),
+         lambda m: "Manus " + m.group(1).title()),
+    ],
     "kimi": [
         (re.compile(r"^(free|免費|免费)$", re.I), lambda m: "免費方案"),
         # Kimi 付費方案以音樂速度命名
@@ -548,8 +556,53 @@ def parse_notebook(text: str) -> list[Metric]:
     return out
 
 
+# Manus「用量與計費」：標題一行、數字下一行（「積分／1,000」「免費點數／1,000」「每日刷新積分／300」），
+# 下面再一行「每天 16:00 刷新為 300」
+MANUS_LABELS = (
+    (re.compile(r"^(?:積分|积分|credits?)$", re.I), "剩餘積分"),
+    (re.compile(r"^(?:每月積分|每月积分|monthly credits?)$", re.I), "每月積分"),
+    (re.compile(r"^(?:免費點數|免费点数|免費積分|免费积分|free credits?)$", re.I), "其中免費點數"),
+    (re.compile(r"^(?:每日刷新積分|每日刷新积分|daily (?:refresh )?credits?)$", re.I), "每日刷新積分"),
+    (re.compile(r"^(?:附加積分|加購積分|额外积分|add-?on credits?|purchased credits?)$", re.I), "加購積分"),
+)
+MANUS_NUM_RE = re.compile(r"^(\d[\d,]*)(?:\s*/\s*(\d[\d,]*))?$")
+MANUS_REFRESH_RE = re.compile(r"(?=.*(?:刷新|重設|重置|refresh))(?=.*(?:每天|每日|daily|every day))(?:.*?(\d{1,2}:\d{2}))?", re.I)
+
+
+def parse_manus(text: str) -> list[Metric]:
+    lines = _text_lines(text)
+    out: list[Metric] = []
+    seen: set[str] = set()
+    for i, line in enumerate(lines):
+        for label_re, label in MANUS_LABELS:
+            if label in seen or not label_re.match(line):
+                continue
+            # 數字在下一行（中間可能隔一行說明）
+            for j in range(i + 1, min(i + 3, len(lines))):
+                if nm := MANUS_NUM_RE.match(lines[j]):
+                    m = Metric(label, f"{nm.group(1)} 點")
+                    if nm.group(2):
+                        used = int(nm.group(1).replace(",", ""))
+                        total = int(nm.group(2).replace(",", ""))
+                        m.value = f"{nm.group(1)} / {nm.group(2)} 點"
+                        m.ratio = used / total if total else None
+                    if label == "每日刷新積分":
+                        for k in range(j + 1, min(j + 3, len(lines))):
+                            if (rm := MANUS_REFRESH_RE.match(lines[k])) and len(lines[k]) <= 60:
+                                m.hint = lines[k]
+                                if rm.group(1):
+                                    m.value = f"{nm.group(1)} 點（每天 {rm.group(1)}）"
+                                break
+                    out.append(m)
+                    seen.add(label)
+                    break
+            break
+    return out
+
+
 SITE_PARSERS: dict[str, Callable[[str], list[Metric]]] = {"antigravity": parse_antigravity,
-                                                         "notebook": parse_notebook}
+                                                         "notebook": parse_notebook,
+                                                         "manus": parse_manus}
 
 
 def apply_site_parser(res: ProviderResult, key: str) -> None:
@@ -560,6 +613,8 @@ def apply_site_parser(res: ProviderResult, key: str) -> None:
     if metrics:
         keep = [m for m in res.metrics if m.label == "方案"]
         res.metrics = keep + metrics
+        # 專用解析讀到東西了：拿掉「沒有顯示額度資訊」這類提示
+        res.notes = [n for n in res.notes if "沒有顯示可讀取的額度資訊" not in n]
 
 
 # Higgsfield 右上角小禮物（滑鼠停留才出現）的優惠清單
