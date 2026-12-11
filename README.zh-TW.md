@@ -16,6 +16,9 @@
 
 各家都沒有提供查詢訂閱額度的官方 API，所以程式改用「讀網頁」，讀出用量頁面上的百分比、剩餘、重置時間等資訊。
 
+- **健康燈號與主動診斷**：每張卡片名稱前有燈號（綠＝正常、黃＝舊資料或可靠度低、紅＝讀不到、灰＝還沒讀），狀態列會統計數量。讀不到時卡片會直接說是哪一種問題、怎麼修：🔐 未登入、🤖 被人機驗證擋住（Cloudflare／CAPTCHA）、🧩 頁面有開但找不到用量（網站可能改版）、⏳ 頁面沒載入完成。
+- **網站規則可熱修補**：讀取時要等哪些字、要點哪些選單、怎麼認出登入頁和人機驗證頁，都寫在有版本號的 `chrome_extension/site_rules.json`。網站改版時按「🛠 網站規則 →檢查更新」從本專案下載最新規則，不用更新程式、也不用重新載入擴充功能。
+
 ### 方式一（預設）：平常的 Chrome ＋ 擴充功能，沿用已登入的帳號
 
 Chrome 136 起，[不允許外部程式控制平常使用的 Chrome 設定檔](https://developer.chrome.com/blog/remote-debugging-port)，
@@ -71,9 +74,11 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 
 **絕對不會做的事**
 
-- 購買、升級、訂閱、領取優惠、使用免費重設：這些按鈕一律不點。
+- 購買、升級、訂閱、領取優惠、使用免費重設：這些按鈕一律不點。`lib/page.js` 裡寫死了一道限制：按鈕文字或標籤有購買、升級、訂閱、付款、領取、兌換、登出、刪除等字就拒絕點，網站規則檔改不掉。
 - 改設定。會點的只有「打開顯示用量的選單」：Gemini Notebook 的設定齒輪和「用量」（備用方法才會點），以及 Google Flow、Higgsfield 右上角的帳戶選單。
 - 自己跑去讀。只有你按「讀取」或「全部讀取」時才會讀頁面。程式開著時，擴充功能會和程式保持本機連線（每 30 秒確認一次），但只是在等你按按鈕。
+
+- 執行規則檔裡的程式：網站規則（`site_rules.json`）只有文字比對和開關，程式和擴充功能使用前都會逐條檢查。只有在你按「檢查更新」時，程式才會連到 GitHub（`raw.githubusercontent.com`，只下載本專案的規則檔）。
 
 **每個權限的用途**
 
@@ -147,7 +152,13 @@ quota_monitor/
   agy_cli.py             用 `agy usage --json` 讀 Antigravity
   web_cache.py           卡片的資料來源／可靠度，以及上次成功讀取的快取
   ext_bridge.py          擴充功能模式：本機伺服器、開啟平常的瀏覽器
+  diagnose.py            讀不到時的診斷（未登入／人機驗證／選擇器失效／沒載入）與健康燈號
+  site_rules.py          版本化網站規則：載入、檢查、從 GitHub 更新、還原
   chrome_extension/      「AI Usage Dashboard 連接器」擴充功能（Manifest V3）
+    background.js        和程式的連線、讀取流程
+    site_rules.json      各網站的文字規則（有版本號，可熱修補）
+    lib/                 共用程式：規則、分頁動作（含不點購買／升級的安全限制）、RPC／API 讀取
+    sites/<key>.js       各網站專屬的程式碼（API 回應怎麼轉成文字）
   providers/
     base.py              共用資料結構
     deepseek_provider.py
@@ -158,7 +169,7 @@ tests/test_web_reader.py   設定 TEST_CHROMIUM_PATH 時會用真的瀏覽器測
 tests/test_ext_bridge.py   同上，會用真的 Chromium 載入擴充功能跑完整流程
 ```
 
-網站改版時只要改 `sites/` 底下那個網站的檔案，不會影響其他網站。要新增網站：加一個 `sites/<key>.py`（裡面放 `ADAPTER = SiteAdapter(...)`），再把 key 加進 `sites/__init__.py` 的 `ORDER`。在瀏覽器裡的讀法（RPC／API、點開選單）在 `chrome_extension/background.js`。
+網站改版時只要改 `sites/` 底下那個網站的檔案，不會影響其他網站。要新增網站：加一個 `sites/<key>.py`（裡面放 `ADAPTER = SiteAdapter(...)`），再把 key 加進 `sites/__init__.py` 的 `ORDER`。瀏覽器裡各網站的程式碼（RPC／API 回應格式）在 `chrome_extension/sites/<key>.js`，文字規則（要等哪些字、要點哪些選單）在 `chrome_extension/site_rules.json`。只改規則就能修好時：把 `site_rules.json` 的 `version` 加 1 推到 `main`，使用者按「檢查更新」就拿得到。
 
 新增服務：在 `providers/` 加一個有 `fetch(settings, secrets) -> ProviderResult` 的模組，
 並登記到 `providers/__init__.py` 的 `PROVIDERS` 與 `app.py` 的 `BRAND`、`SettingsDialog.FIELDS`。

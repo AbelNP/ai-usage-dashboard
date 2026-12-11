@@ -158,8 +158,30 @@ class SimulatedExtensionTests(unittest.TestCase):
         d = ext_bridge.bundled_extension_dir()
         manifest = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["manifest_version"], 3)
-        for f in ("background.js", "trigger.js", "capture.js"):
+        for f in ("background.js", "trigger.js", "capture.js", "site_rules.json", "lib/rules.js", "lib/page.js",
+                  "lib/readers.js", "lib/common.js", "sites/_registry.js"):
             self.assertTrue((d / f).exists(), f)
+        # background.js 載入的每個檔案都要存在；每個網站都有自己的檔案
+        bg = (d / "background.js").read_text(encoding="utf-8")
+        imported = re.findall(r'"((?:lib|sites)/[\w.]+\.js)"', bg.split("importScripts(", 1)[1].split(");", 1)[0])
+        for f in imported:
+            self.assertTrue((d / f).exists(), f)
+        for key in web_reader.DEFAULT_SITES:
+            self.assertIn(f"sites/{key}.js", imported)
+
+    def test_prepare_extension_copies_subfolders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = os.environ.get("LOCALAPPDATA")
+            os.environ["LOCALAPPDATA"] = tmp
+            try:
+                dst = ext_bridge.prepare_extension()
+            finally:
+                if old is None:
+                    os.environ.pop("LOCALAPPDATA")
+                else:
+                    os.environ["LOCALAPPDATA"] = old
+            self.assertTrue((dst / "sites" / "claude.js").exists())
+            self.assertTrue((dst / "lib" / "page.js").exists())
 
 
 @unittest.skipUnless(os.environ.get("TEST_CHROMIUM_PATH"), "未設定 TEST_CHROMIUM_PATH")
@@ -331,6 +353,47 @@ class RealExtensionTests(unittest.TestCase):
         self.assertEqual(got.get("剩餘積分（合計）"), "1,247 點", got)
         got = {m.label: m.value for m in times["/manus-home-tick"][1].metrics}
         self.assertEqual(got.get("剩餘積分"), "1,247 點", got)
+
+    def test_hot_patched_rules_and_safety(self):
+        """程式送來的規則（熱修補）會被使用；但規則叫擴充功能去點「升級」時，安全限制會擋下來。"""
+        from unittest import mock
+
+        from playwright.sync_api import sync_playwright
+
+        from quota_monitor import site_rules
+
+        rules = site_rules.for_extension()
+        rules = dict(rules, version=rules["version"] + 1,
+                     sites=dict(rules["sites"], kimi={"click_steps": [{"text": "^(升級|upgrade)$"}],
+                                                      "click_done": "已升級"}))
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), SiteHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_port}"
+        ext = str(ext_bridge.bundled_extension_dir())
+        with sync_playwright() as p, mock.patch.object(site_rules, "for_extension", return_value=rules):
+            ctx = p.chromium.launch_persistent_context(
+                tempfile.mkdtemp(), executable_path=os.environ["TEST_CHROMIUM_PATH"], headless=False,
+                args=[f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
+            try:
+                keep = ctx.pages[0] if ctx.pages else ctx.new_page()
+                if not ctx.service_workers:
+                    ctx.wait_for_event("serviceworker", timeout=15_000)
+                c = Collector()
+                bridge = ext_bridge.Bridge(opener=lambda u: ctx.new_page().goto(u), ports=())
+                bridge.start([("kimi", "Kimi", base + "/upgrade-trap")], "chrome", c.on_result, c.on_done)
+                for _ in range(240):
+                    if c.done.is_set():
+                        break
+                    keep.wait_for_timeout(250)
+                bridge.shutdown()
+            finally:
+                ctx.close()
+                srv.shutdown()
+        res = c.results.get("kimi")
+        self.assertIsNotNone(res)
+        self.assertIn("安全限制", res.raw.get("click_log", ""))  # 用了熱修補的規則（內建規則沒有 kimi 的點選步驟）
+        self.assertNotIn("CLICKED", res.raw.get("page_text", ""))
+        self.assertEqual(res.raw.get("rules_version"), rules["version"])
 
     def test_claude_sidebar_then_reload(self):
         """Claude：第一次只有側邊欄（很長但沒有用量），在背景重新載入後讀到，不切到前景。"""

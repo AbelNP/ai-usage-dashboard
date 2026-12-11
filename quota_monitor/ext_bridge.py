@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import parse_qs, urlparse
 
+from . import site_rules
 from .providers.base import ProviderResult
 from .web_reader import LOGIN_HINT_EXTENSION, result_from_text
 
@@ -67,9 +68,9 @@ def prepare_extension() -> Path:
     """把擴充功能複製到固定位置（打包成 exe 時，暫存資料夾每次都不同，不能直接載入）。"""
     dst = installed_extension_dir()
     dst.mkdir(parents=True, exist_ok=True)
-    for f in bundled_extension_dir().iterdir():
-        if f.is_file():
-            shutil.copy2(f, dst / f.name)
+    # 連子資料夾（lib/、sites/）一起複製
+    shutil.copytree(bundled_extension_dir(), dst, dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     return dst
 
 
@@ -287,7 +288,8 @@ class Bridge:
         if not ws or ws.closed:
             return False
         msg = {"type": "job", "job": {"token": job.token, "base": self.base,
-                                      "sites": [{"key": k, "url": u} for k, (_n, u) in job.sites.items()]}}
+                                      "sites": [{"key": k, "url": u} for k, (_n, u) in job.sites.items()],
+                                      "rules": site_rules.for_extension()}}
         return ws.send_text(json.dumps(msg))
 
     def _open_trigger(self, job: Job, url: str, channel: str) -> bool:
@@ -363,6 +365,9 @@ class Bridge:
             res = result_from_text(name, url, str(data.get("final_url") or url),
                                    str(data.get("text") or ""), LOGIN_HINT_EXTENSION)
             res.raw["via"] = "extension"
+            res.raw["title"] = str(data.get("title") or "")[:200]
+            if isinstance(data.get("rules_version"), int):
+                res.raw["rules_version"] = data["rules_version"]
             log = str(data.get("click_log") or "")[:300]
             if log:
                 res.raw["click_log"] = log
@@ -441,7 +446,8 @@ class _Handler(BaseHTTPRequestHandler):
         if not job:
             return self._send(410, "這個讀取工作已經結束，可以關閉此分頁。")
         payload = {"token": token, "base": self.bridge.base,
-                   "sites": [{"key": k, "url": u2} for k, (_n, u2) in job.sites.items()]}
+                   "sites": [{"key": k, "url": u2} for k, (_n, u2) in job.sites.items()],
+                   "rules": site_rules.for_extension()}
         names = "、".join(n for n, _u in job.sites.values())
         job_json = (json.dumps(payload).replace("<", "\\u003c").replace(">", "\\u003e")
                     .replace("&", "\\u0026"))

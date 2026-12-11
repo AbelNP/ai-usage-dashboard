@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from tkinter import messagebox, ttk
 
 from . import __version__
-from . import agy_cli, config, ext_bridge, help_text, links, ranking, web_cache, web_reader
+from . import agy_cli, config, diagnose, ext_bridge, help_text, links, ranking, site_rules, web_cache, web_reader
 from .providers import PROVIDERS
 from .providers.base import Metric, ProviderResult, describe_error
 
@@ -68,6 +68,11 @@ class ProviderCard(ttk.Frame):
         head = ttk.Frame(self, style="Inner.TFrame")
         head.pack(fill="x")
         tk.Frame(head, bg=color, width=6, height=26).pack(side="left", padx=(0, 8))
+        # 健康燈號：綠＝正常、黃＝注意（舊資料／可靠度低）、紅＝異常（讀不到）、灰＝還沒讀
+        self.lamp = tk.Canvas(head, width=14, height=14, bg="#FFFFFF", highlightthickness=0)
+        self.lamp.pack(side="left", padx=(0, 6))
+        self._lamp_dot = self.lamp.create_oval(2, 2, 12, 12, fill=diagnose.HEALTH["idle"][0], outline="")
+        self.health = "idle"
         ttk.Label(head, text=name, style="CardTitle.TLabel").pack(side="left")
         self.status = ttk.Label(head, text="", style="Card.TLabel")
         self.status.pack(side="left", padx=10)
@@ -105,6 +110,10 @@ class ProviderCard(ttk.Frame):
         for child in self.body.winfo_children():
             if isinstance(child, ttk.Label) and str(child.cget("style")) in ("Error.TLabel", "Note.TLabel"):
                 child.configure(wraplength=wrap)
+
+    def set_health(self, health: str) -> None:
+        self.health = health
+        self.lamp.itemconfigure(self._lamp_dot, fill=diagnose.HEALTH[health][0])
 
     def set_status(self, status: str) -> None:
         text, color = STATUS_TEXT[status]
@@ -144,9 +153,22 @@ class ProviderCard(ttk.Frame):
             ttk.Label(self.body, text=f"⏰ {name}：{web_reader.fmt_left(hrs)}後到期{more}", style=style,
                       wraplength=320, padding=(6, 3)).grid(row=row, column=0, columnspan=2, sticky="ew", pady=(2, 4))
             row += 1
+        diag = res.raw.get("diagnosis") if isinstance(res.raw, dict) else None
+        errors = list(res.errors)
+        if diag:
+            # 主動診斷：哪一種問題＋怎麼修
+            ttk.Label(self.body, text=f"{diag['icon']} {diag['title']}", style="UrgentBanner.TLabel",
+                      wraplength=320, padding=(6, 3)).grid(row=row, column=0, columnspan=2, sticky="ew", pady=(2, 0))
+            row += 1
+            tip = "修復：" + diag["fix"] + (f"\n（{diag['detail']}）" if diag.get("detail") else "")
+            ttk.Label(self.body, text=tip, style="Fix.TLabel", wraplength=320, justify="left",
+                      padding=(6, 3)).grid(row=row, column=0, columnspan=2, sticky="ew", pady=(0, 4))
+            row += 1
+            if diag["kind"] == "login":  # 已經在診斷裡說了，不再重複「尚未登入…」
+                errors = [e for e in errors if not e.startswith("尚未登入")]
         for m in res.metrics:
             row = self._add_metric(row, m)
-        for err in res.errors:
+        for err in errors:
             ttk.Label(self.body, text="✖\u00a0" + err, style="Error.TLabel", wraplength=320,
                       justify="left").grid(row=row, column=0, columnspan=2, sticky="w", pady=2)
             row += 1
@@ -162,6 +184,7 @@ class ProviderCard(ttk.Frame):
         res = self.result
         if res is None:
             return
+        self.set_health(diagnose.health(res, self.is_web, stale=self.is_web and web_cache.state(res)[0].startswith("Stale")))
         if not self.is_web:
             self.prov_text.configure(text="來源：官方 API　可靠度：高")
             self.prov_state.configure(text="")
@@ -180,7 +203,8 @@ class ProviderCard(ttk.Frame):
                  f"最後更新：{web_cache.age_text(res.fetched_at)}（{res.fetched_at.strftime('%m-%d %H:%M')}）"]
         self.prov_text.configure(text="\n".join(lines))
         text, color = web_cache.state(res)
-        self.prov_state.configure(text="狀態：" + text, foreground=color)
+        lamp = diagnose.HEALTH[self.health][1]
+        self.prov_state.configure(text=f"健康：{lamp}　狀態：" + text, foreground=color)
 
     def _add_donut(self, row: int, m: Metric) -> int:
         """用量分配：甜甜圈圖＋圖例。m.ratio 有值時，圖中間是總共已使用，灰色是未使用。"""
@@ -274,6 +298,9 @@ class ProviderCard(ttk.Frame):
             if self.result.notes:
                 parts.append("【說明】\n" + "\n".join(self.result.notes))
             raw = self.result.raw
+            diag = raw.get("diagnosis") if isinstance(raw, dict) else None
+            if diag:
+                parts.insert(0, f"【診斷】\n{diag['icon']} {diag['title']}\n{diag.get('detail', '')}\n修復：{diag['fix']}")
             prov = raw.get("provenance") if isinstance(raw, dict) else None
             if prov:
                 parts.append("【資料來源】\n" + str(prov.get("source", "")) + "\n可靠度："
@@ -767,6 +794,7 @@ class App(tk.Tk):
         s.configure("SoonNote.TLabel", background="#FFFFFF", foreground="#E37400", font=(f, 9))
         s.configure("UrgentBanner.TLabel", background="#FCE8E6", foreground="#C5221F", font=(f, 9, "bold"))
         s.configure("SoonBanner.TLabel", background="#FEF7E0", foreground="#B06000", font=(f, 9, "bold"))
+        s.configure("Fix.TLabel", background="#FFF8F7", foreground="#3C4043", font=(f, 9))
         s.configure("Deadline.TLabel", background="#FCE8E6", foreground="#C5221F", font=(f, 10, "bold"))
         s.configure("Status.TLabel", background="#E8EAED", foreground="#3C4043", font=(f, 9))
         for name, color in (("Green", "#34A853"), ("Amber", "#FBBC04"), ("Red", "#EA4335")):
@@ -840,6 +868,11 @@ class App(tk.Tk):
                     res.raw["provenance"] = web_cache.describe(res, key, self._web_mode(), parsed)
                     # 卡片下方已經寫出來源和可靠度：不再重複「從頁面文字自動擷取」
                     res.notes = [n for n in res.notes if "從頁面文字自動擷取" not in n]
+                    diag = diagnose.diagnose(res, key, site_rules.load(), self._web_mode())
+                    if diag:
+                        res.raw["diagnosis"] = diag
+                        # 診斷已經說明原因：拿掉籠統的「找不到額度相關的文字…」
+                        res.notes = [n for n in res.notes if "找不到額度相關的文字" not in n]
                     if web_cache.is_good(res):
                         web_cache.save(key, res)
                     elif res.errors or not res.metrics:
@@ -849,6 +882,8 @@ class App(tk.Tk):
                         if stale is not None:
                             stale.errors = list(res.errors)
                             stale.raw["last_attempt"] = res.raw
+                            if diag:
+                                stale.raw["diagnosis"] = diag
                             res = stale
                     self.web_cards[key].show_result(res)
                     self._update_ranking_hint()
@@ -881,6 +916,7 @@ class App(tk.Tk):
         ttk.Button(bar, text="🧩 安裝擴充功能", command=self.open_extension_setup).pack(side="left", padx=(6, 0))
         ttk.Button(bar, text="🏆 建議用哪家", command=self.open_ranking).pack(side="left", padx=(6, 0))
         ttk.Button(bar, text="☑ 選擇項目", command=self.open_site_picker).pack(side="left", padx=(6, 0))
+        ttk.Button(bar, text="🛠 網站規則", command=self.open_site_rules).pack(side="left", padx=(6, 0))
         ttk.Button(bar, text="❓ 這是什麼？", command=lambda: self.open_help("web")).pack(side="left", padx=6)
         self.web_hint = ttk.Label(bar, style="Links.TLabel", background="#F1F3F4", text=self._web_hint())
         self.web_hint.pack(side="left", padx=8)
@@ -956,6 +992,58 @@ class App(tk.Tk):
             self.web_empty.grid(row=0, column=0, columnspan=cols, sticky="w", padx=10, pady=20)
         elif getattr(self, "web_empty", None):
             self.web_empty.grid_remove()
+
+    def open_site_rules(self) -> None:
+        """「🛠 網站規則」：看目前用哪一版規則、從 GitHub 檢查更新（熱修補）、還原內建規則。"""
+        win = tk.Toplevel(self)
+        win.title("網站規則")
+        win.transient(self)
+        win.resizable(False, False)
+        frm = ttk.Frame(win, padding=16)
+        frm.pack(fill="both", expand=True)
+        info = ttk.Label(frm, text="", justify="left", wraplength=460)
+        info.pack(anchor="w")
+        ttk.Label(frm, justify="left", wraplength=460, style="Note.TLabel", text=(
+            "網站規則決定讀取時要等哪些字、要點哪些選單、怎麼判斷「未登入／被人機驗證擋住／找不到用量」。"
+            "網站改版、卡片出現「🧩 找不到用量」時，先按「檢查更新」：會從本專案的 GitHub 下載最新規則，"
+            "不用更新程式、也不用重新載入擴充功能。\n"
+            "規則只有文字比對，不含程式碼；擴充功能不點購買、升級、領取、登出按鈕的限制寫在程式裡，規則改不掉。"
+            "只有按「檢查更新」時才會連線到 GitHub。")).pack(anchor="w", pady=(8, 12))
+        msg = ttk.Label(frm, text="", justify="left", wraplength=460)
+        msg.pack(anchor="w", pady=(0, 10))
+
+        def refresh():
+            r = site_rules.load()
+            info.configure(text=site_rules.summary(r) + "\n修補檔位置：" + str(site_rules.override_path()))
+
+        def check():
+            msg.configure(text="檢查中…")
+            win.update_idletasks()
+
+            def work():
+                ok, text = site_rules.check_update()
+                self.after(0, lambda: (msg.configure(text=("✔ " if ok else "") + text), refresh()))
+            threading.Thread(target=work, daemon=True).start()
+
+        def restore():
+            site_rules.reset()
+            msg.configure(text="已還原成程式內建的規則。")
+            refresh()
+
+        def open_folder():
+            path = site_rules.override_path().parent
+            if sys.platform == "win32":
+                os.startfile(path)  # noqa: S606
+            else:
+                webbrowser.open(path.as_uri())
+
+        btns = ttk.Frame(frm)
+        btns.pack(fill="x")
+        ttk.Button(btns, text="檢查更新", command=check).pack(side="left")
+        ttk.Button(btns, text="還原內建規則", command=restore).pack(side="left", padx=6)
+        ttk.Button(btns, text="開啟資料夾", command=open_folder).pack(side="left")
+        ttk.Button(btns, text="關閉", command=win.destroy).pack(side="right")
+        refresh()
 
     def open_site_picker(self) -> None:
         """「☑ 選擇項目」：勾選主畫面要顯示、要讀取的 AI 項目。"""
@@ -1159,7 +1247,20 @@ class App(tk.Tk):
         else:
             mins = self.settings.get("refresh_minutes", 0)
             auto = f"API 額度每 {mins} 分鐘自動更新" if mins else "API 自動更新已關閉"
-            self.statusbar.configure(text=f"完成。{auto}。金鑰只會傳送到各家官方 API（api.deepseek.com、api.typesafe.ai）。")
+            self.statusbar.configure(text=f"完成。{self._health_summary()}{auto}。金鑰只會傳送到各家官方 API（api.deepseek.com、api.typesafe.ai）。")
+
+    def _health_summary(self) -> str:
+        """狀態列的健康總覽：「健康：正常 8、注意 1、異常 2。」"""
+        cards = [c for k, c in getattr(self, "web_cards", {}).items() if self._site_enabled(k)]
+        cards += list(getattr(self, "cards", {}).values())
+        counts = {}
+        for c in cards:
+            if c.health != "idle":
+                counts[c.health] = counts.get(c.health, 0) + 1
+        if not counts:
+            return ""
+        parts = [f"{diagnose.HEALTH[h][1]} {counts[h]}" for h in ("ok", "warn", "bad") if counts.get(h)]
+        return "健康：" + "、".join(parts) + "。"
 
     # ---- 自動更新
     def _refresh_label(self) -> str:

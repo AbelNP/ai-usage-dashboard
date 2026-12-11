@@ -207,6 +207,11 @@ class Handler(BaseHTTPRequestHandler):
             body, status, extra = (json.dumps(chatgpt_reset_credits()) if ok else "{}"), (200 if ok else 401), {}
         elif self.path == "/higgs":
             body, status, extra = HTML_HIGGS, 200, {}
+        elif self.path == "/upgrade-trap":
+            # 規則要擴充功能去點「升級」：安全限制應該擋下來，頁面不會出現 CLICKED
+            body, status, extra = ("<html><body><h1>Kimi 訂閱</h1><p>總使用量 12%</p>"
+                                   "<button onclick=\"document.body.insertAdjacentHTML('beforeend','<p>CLICKED</p>')\">升級</button>"
+                                   "</body></html>"), 200, {}
         elif self.path == "/slow":
             body, status, extra = HTML_SLOW, 200, {}
         elif self.path == "/flow":

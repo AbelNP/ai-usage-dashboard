@@ -22,6 +22,9 @@ A Windows desktop app (Python + tkinter) that shows how much of your AI subscrip
 - **API credits** – DeepSeek account balance; TypeSafe (Jev) API key check and model list.
 - **🌐 Usage pages** – one button opens any service's official usage or billing page in your browser.
 - **Card buttons** – Open (service home), Log in, Read, Details (raw text that was read).
+- **Health lights and diagnosis** – each card has a light (green OK, yellow stale or low-confidence, red failed, grey not read yet), and the status bar counts them. When a read fails, the card says which kind of problem it is and how to fix it:
+  🔐 not signed in, 🤖 blocked by a bot check (Cloudflare / CAPTCHA), 🧩 page loaded but no usage found (the site probably changed), ⏳ page did not load.
+- **Hot-patchable site rules** – what to wait for, which menus to open and how to recognise login and bot-check pages live in a versioned file, `chrome_extension/site_rules.json`. When a site changes, **🛠 Site rules → Check for updates** downloads the latest rules from this repository, without updating the app or reloading the extension.
 
 ## How web reading works
 
@@ -83,8 +86,9 @@ AI sites (signed-in tabs) ──► Chrome extension ──► local Python app 
 
 **What it never does**
 
-- Buy, upgrade, subscribe, claim offers, or use a free reset. It never clicks such buttons.
+- Buy, upgrade, subscribe, claim offers, or use a free reset. It never clicks such buttons: a hard-coded block in `lib/page.js` refuses any button whose text or label says buy, upgrade, subscribe, pay, claim, redeem, sign out or delete, and the site rules file cannot change that.
 - Change settings. The only clicks are opening menus that show usage: the Gemini Notebook settings gear and its "Usage" item (fallback only), and the account menu on Google Flow and Higgsfield.
+- Run code from the rules file. Site rules (`site_rules.json`) contain only text patterns and on/off switches; both the app and the extension check every pattern before using it. The app connects to GitHub (`raw.githubusercontent.com`, this repository only) only when you click **Check for updates**.
 - Read anything on its own. Pages are read only when you click **Read** or **Read all**. While the app is open, the extension keeps a local connection to it (and re-checks every 30 seconds), but that only waits for your click.
 
 **Why each permission is needed**
@@ -157,12 +161,18 @@ quota_monitor/
   agy_cli.py             Antigravity via `agy usage --json`
   web_cache.py           card source/reliability and the last-good cache
   ext_bridge.py          extension mode: local server, opening the normal browser
+  diagnose.py            failure diagnosis (login / bot check / selector / load) and health lights
+  site_rules.py          versioned site rules: load, validate, update from GitHub, reset
   chrome_extension/      the connector extension (Manifest V3)
+    background.js        connection to the app and the read flow
+    site_rules.json      versioned text rules per site (hot-patchable)
+    lib/                 shared code: rules, page actions (with the no-buy safety block), RPC/API readers
+    sites/<key>.js       per-site code: how each site's API response becomes text
   providers/             API providers (DeepSeek, TypeSafe)
 tests/                   unit tests and browser end-to-end tests
 ```
 
-When a site changes its usage page, fix its file under `sites/`; other sites are not affected. To add a site, add `sites/<key>.py` with an `ADAPTER = SiteAdapter(...)` and add the key to `ORDER` in `sites/__init__.py`. Site-specific reading inside the browser (RPC/API calls, opening menus) is in `chrome_extension/background.js`.
+When a site changes its usage page, fix its file under `sites/`; other sites are not affected. To add a site, add `sites/<key>.py` with an `ADAPTER = SiteAdapter(...)` and add the key to `ORDER` in `sites/__init__.py`. Inside the browser, a site's code (RPC/API response formats) is in `chrome_extension/sites/<key>.js`; its text rules (what to wait for, which menu items to click) are in `chrome_extension/site_rules.json`. For a rules-only fix, raise `version` in `site_rules.json` and push it to `main`: users get it with **Check for updates**.
 
 To add an API provider, add a module with `fetch(settings, secrets) -> ProviderResult` under `providers/`, and register it in `PROVIDERS` (`providers/__init__.py`) and in `BRAND` and `SettingsDialog.FIELDS` (`app.py`).
 

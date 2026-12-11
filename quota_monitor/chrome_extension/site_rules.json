@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "version": 1,
+  "updated": "2026-12-11",
+  "about": "AI Usage Dashboard 網站規則：讀取時要等哪些字、要點哪些選單、怎麼判斷未登入或被人機驗證擋住。只有文字比對規則（正規表示式），不含程式碼。網站改版時可以只更新這個檔案（程式內「🛠 網站規則」→「檢查更新」），不用改程式。",
+  "login_url": "/(login|signin|sign-in|sign_in|auth)\\b|accounts\\.google\\.com|i/flow/login",
+  "diagnose": {
+    "login_text": "^(登入|登录|log ?in|sign ?in|sign ?up|註冊|注册)$|continue with (google|apple|email)|使用 google 繼續|以 google 繼續|使用 google 帳戶登入|welcome back|歡迎回來|輸入你的電子郵件|enter your email",
+    "bot_text": "just a moment|verify (you are|you're) (a )?human|checking (your|if the site connection is) (browser|secure)|attention required|cloudflare|cf-chl|captcha|recaptcha|hcaptcha|are you a robot|unusual traffic|異常流量|异常流量|確認您是真人|确认您是真人|驗證您是人類|人機驗證|人机验证|請稍候.*檢查|access denied|request blocked|too many requests|速率限制"
+  },
+  "sites": {
+    "claude": {
+      "must": "(工作階段|session|本週|week|已使用|used)[\\s\\S]{0,80}?\\d{1,3}\\s*%",
+      "expect": "上限重設|完整重設|使用量額度|limit resets?|full reset|extra usage|usage credits",
+      "strict": true,
+      "bg_reload_first": true
+    },
+    "chatgpt": {
+      "expect": "用量上限重設|完整重置|usage limit reset|full reset"
+    },
+    "grok": {
+      "must": "\\d{1,3}\\s*%",
+      "strict": true,
+      "bg_reload_first": true
+    },
+    "gemini": {},
+    "antigravity": {
+      "must": "limit\\s+remaining|fully refresh|models?\\s*(&|and)\\s*usage|模型與用量|剩餘"
+    },
+    "notebook": {
+      "click_done": "用量與限制|用量和限制|usage (and|&) limits|目前\\s*AI\\s*用量|每週上限",
+      "click_steps": [
+        { "label": "設定|設置|settings", "icon": "^(settings|⚙|⚙️)$" },
+        { "text": "^(用量|usage)$" }
+      ]
+    },
+    "flow": { "menu": true },
+    "higgsfield": {
+      "menu": true,
+      "hover": {
+        "label": "gift|offer|reward|bonus|present|禮物|禮品|优惠|優惠|福利",
+        "wait": "special offers|特別優惠|特别优惠|限時優惠"
+      }
+    },
+    "copilot": {},
+    "perplexity": {},
+    "qwen": {},
+    "kimi": {},
+    "manus": {
+      "done": "(每日刷新積分|daily (refresh )?credits?)[\\s\\S]{0,40}?\\d"
+    }
+  }
+}
