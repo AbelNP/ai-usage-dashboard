@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI Usage Dashboard 連接器",
-  "version": "1.19.0",
+  "version": "1.20.0",
   "description": "讓「AI Usage Dashboard」用你平常瀏覽器的登入狀態讀取各家 AI 的用量頁面。只在你於程式中按下「讀取」時動作。",
   "permissions": [
     "scripting",
@@ -37,6 +37,11 @@
     "https://kling.ai/*",
     "https://*.kling.ai/*",
     "https://klingai.kuaishou.com/*",
+    "https://dreamina.capcut.com/*",
+    "https://commerce-api-sg.capcut.com/*",
+    "https://commerce.us.capcut.com/*",
+    "https://hailuoai.video/*",
+    "https://www.hailuoai.video/*",
     "http://127.0.0.1/*"
   ],
   "background": {
@@ -55,7 +60,10 @@
     {
       "matches": [
         "https://antigravity.google.com/*",
-        "http://127.0.0.1/ag*"
+        "https://jimeng.jianying.com/*",
+        "https://dreamina.capcut.com/*",
+        "http://127.0.0.1/ag*",
+        "http://127.0.0.1/jm*"
       ],
       "js": [
         "capture.js"

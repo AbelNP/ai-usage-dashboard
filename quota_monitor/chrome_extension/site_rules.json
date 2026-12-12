@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "version": 4,
+  "version": 5,
   "updated": "2026-12-12",
   "about": "AI Usage Dashboard 網站規則：讀取時要等哪些字、要點哪些選單、怎麼判斷未登入或被人機驗證擋住。只有文字比對規則（正規表示式），不含程式碼。網站改版時可以只更新這個檔案（程式內「🛠 網站規則」→「檢查更新」），不用改程式。",
   "login_url": "/(login|signin|sign-in|sign_in|auth)\\b|accounts\\.google\\.com|i/flow/login",
@@ -54,6 +54,8 @@
     "muse": { "must": "\\d{1,3}\\s*%\\s*used|已使用|tokens? left|weekly" },
     "muse_code": { "must": "\\d{1,3}\\s*%|weekly|每週|5[- ]?hour" },
     "jimeng": { "must": "积分|積分|credits?" },
-    "kling": { "must": "灵感值|靈感值|credits?|points?" }
+    "kling": { "must": "灵感值|靈感值|credits?|points?" },
+    "dreamina": { "must": "credits?|积分|積分" },
+    "hailuo": { "must": "credits?|积分|積分|點數" }
   }
 }

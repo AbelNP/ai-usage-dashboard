@@ -35,17 +35,18 @@ class SiteAdapter:
 # 主畫面卡片的預設順序
 ORDER = ("claude", "chatgpt", "grok", "gemini", "antigravity", "notebook", "flow",
          "higgsfield", "copilot", "perplexity", "qwen", "kimi", "manus", "cursor", "github_copilot",
-         "muse", "muse_code", "jimeng", "kling")
+         "muse", "muse_code", "jimeng", "dreamina", "kling", "hailuo")
 
 
 # 用一般的 import（不要用 importlib 依名稱載入）：PyInstaller 打包時才找得到這些檔案。
 # 放在最後面：各網站檔案會用到上面的 SiteAdapter、PLAN_SUFFIX。
-from . import (antigravity, chatgpt, claude, copilot, cursor, flow, gemini, github_copilot,  # noqa: E402
-               grok, higgsfield, jimeng, kimi, kling, manus, muse, muse_code, notebook, perplexity, qwen)
+from . import (antigravity, chatgpt, claude, copilot, cursor, dreamina, flow, gemini, github_copilot,  # noqa: E402
+               grok, hailuo, higgsfield, jimeng, kimi, kling, manus, muse, muse_code, notebook, perplexity, qwen)
 
 _MODULES = {m.ADAPTER.key: m for m in (claude, chatgpt, grok, gemini, antigravity, notebook, flow,
                                          higgsfield, copilot, perplexity, qwen, kimi, manus, cursor,
-                                         github_copilot, muse, muse_code, jimeng, kling)}
+                                         github_copilot, muse, muse_code, jimeng, kling,
+                                         dreamina, hailuo)}
 assert set(_MODULES) == set(ORDER), "sites/ 的檔案和 ORDER 對不起來"
 
 # 「☑ 選擇項目」和設定裡的分類（依用途）：每個網站只能在一個分類裡
@@ -54,7 +55,7 @@ CATEGORIES = (
     ("搜尋與研究", ("perplexity", "notebook")),
     ("AI 代理", ("manus", "muse")),
     ("程式開發", ("cursor", "github_copilot", "antigravity", "muse_code")),
-    ("影片／圖片創作", ("flow", "higgsfield", "jimeng", "kling")),
+    ("影片／圖片創作", ("flow", "higgsfield", "jimeng", "dreamina", "kling", "hailuo")),
 )
 _in_categories = [k for _name, keys in CATEGORIES for k in keys]
 assert sorted(_in_categories) == sorted(ORDER), "CATEGORIES 和 ORDER 對不起來（每個網站要剛好出現一次）"

@@ -68,6 +68,13 @@ QUICK_LINKS = [
     ("即夢", "#2B5BFF", [
         ("即夢首頁（右上角積分）", "https://jimeng.jianying.com/ai-tool/home"),
     ], "即夢（字節跳動）的圖片／影片生成用積分計算，會員每月有積分，免費帳號每天有贈送積分。"),
+    ("Dreamina", "#00B2FF", [
+        ("Dreamina（即夢國際版）", "https://dreamina.capcut.com/ai-tool/home"),
+    ], "Dreamina 是即夢的國際版（CapCut），台灣可以用 email 或 Google 帳號註冊，圖片／影片生成用積分計算。"),
+    ("海螺 Hailuo", "#FF6A3D", [
+        ("海螺 Hailuo（國際版）", "https://hailuoai.video/"),
+        ("訂閱與點數", "https://hailuoai.video/subscribe"),
+    ], "海螺（MiniMax）的影片生成用點數計算，免費帳號有贈送點數。"),
     ("可靈 Kling", "#00C2A8", [
         ("可靈（國際版）", "https://app.klingai.com/global/"),
         ("可靈（中國大陸版）", "https://klingai.kuaishou.com/"),
