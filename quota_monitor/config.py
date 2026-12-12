@@ -27,6 +27,8 @@ DEFAULT_SETTINGS = {
     "schema": SCHEMA,
     "refresh_minutes": 15,
     "help_shown": False,
+    "check_updates": True,  # 啟動時（最多一天一次）向 GitHub 查有沒有新版，只提示不自動安裝
+    "last_update_check": 0,
     "providers": {
         "deepseek": {"enabled": True},
         "typesafe": {"enabled": True},

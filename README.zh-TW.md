@@ -85,7 +85,7 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 - 改設定。會點的只有「打開顯示用量的選單」：Gemini Notebook 的設定齒輪和「用量」（備用方法才會點），以及 Google Flow、Higgsfield 右上角的帳戶選單。
 - 自己跑去讀。只有你按「讀取」或「全部讀取」時才會讀頁面。程式開著時，擴充功能會和程式保持本機連線（每 30 秒確認一次），但只是在等你按按鈕。
 
-- 執行規則檔裡的程式：網站規則（`site_rules.json`）只有文字比對和開關，程式和擴充功能使用前都會逐條檢查。只有在你按「檢查更新」時，程式才會連到 GitHub（`raw.githubusercontent.com`，只下載本專案的規則檔）。
+- 執行規則檔裡的程式：網站規則（`site_rules.json`）只有文字比對和開關，程式和擴充功能使用前都會逐條檢查。只有在你按「檢查更新」時，程式才會下載規則（`raw.githubusercontent.com`，只下載本專案的規則檔）。
 
 **每個權限的用途**
 
@@ -120,6 +120,13 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 
 ## 安裝與執行（Windows）
 
+**最簡單：直接下載 exe。** 到本專案的 [Releases](https://github.com/AbelNP/ai-usage-dashboard/releases/latest) 下載
+`AIUsageDashboard.exe`，不用安裝 Python。exe 是 GitHub Actions 從公開的原始碼自動打包的；可以用同一頁的
+`SHA256SUMS.txt` 核對檔案。exe 沒有數位簽章，第一次執行時 Windows 可能顯示「Windows 已保護您的電腦」，
+按「其他資訊 → 仍要執行」即可。程式啟動時（最多一天一次）會檢查有沒有新版，只提示、不會自動安裝，可在設定關閉。
+
+從原始碼執行：
+
 1. 安裝 [Python 3.10 以上](https://www.python.org/downloads/windows/)（安裝時勾選 *Add python.exe to PATH*，並保留 *tcl/tk* 選項）。
 2. 雙擊 `run.bat`。第一次會自動建立虛擬環境並安裝套件，之後直接開啟視窗。
 3. 第一次開啟時會自動跳出「❓ 使用說明」。網頁額度照說明安裝擴充功能；
@@ -129,6 +136,16 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 
 （從舊版升級時，請先刪除 `.venv` 資料夾，讓套件重新安裝。）
 雙擊 `build.bat`，完成後執行檔在 `dist\AIUsageDashboard.exe`，可以複製到沒有安裝 Python 的電腦使用。
+打包參數寫在 `tools/build_exe.py`，`build.bat` 和 GitHub Actions 共用同一份。
+
+### 發佈新版（維護者）
+
+1. 修改 `quota_monitor/__init__.py` 的 `__version__`，例如 `1.41.0`，commit 並推上 `main`。
+2. 建立並推送同名標籤：`git tag v1.41.0`、`git push origin v1.41.0`。
+3. GitHub Actions（`.github/workflows/release.yml`）會先跑測試、確認標籤和 `__version__` 一致，
+   再在 Windows 上打包，建立 Release 並附上 exe 與 `SHA256SUMS.txt`。不需要設定任何密碼或金鑰。
+
+想先試打包而不發佈：在 GitHub 的 Actions 頁面選「Release」→「Run workflow」，打包好的 exe 會放在該次執行的 Artifacts（保留 7 天）。
 
 ## 金鑰存放與安全
 
@@ -136,6 +153,7 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 - 其他設定存在 `%APPDATA%\AIQuotaMonitor\config.json`。（存放位置沿用舊名 AI Quota Monitor，升級後金鑰與設定都還在。）
 - 也可以改用環境變數 `DEEPSEEK_API_KEY`（優先於認證管理員）。
 - 金鑰只會傳送到該服務的官方 API（`api.deepseek.com`、`api.typesafe.ai`、`api.poe.com`）。
+- 檢查新版本只會讀取 `api.github.com` 上本專案公開的最新版號，不送出任何資料；可在「⚙ 設定 → 一般」關閉。
 
 ## 開發
 
@@ -162,6 +180,7 @@ quota_monitor/
   ext_bridge.py          擴充功能模式：本機伺服器、開啟平常的瀏覽器
   diagnose.py            讀不到時的診斷（未登入／人機驗證／選擇器失效／沒載入）與健康燈號
   site_rules.py          版本化網站規則：載入、檢查、從 GitHub 更新、還原
+  updater.py             檢查新版本（GitHub 最新正式版，只提示）
   chrome_extension/      「AI Usage Dashboard 連接器」擴充功能（Manifest V3）
     background.js        和程式的連線、讀取流程
     site_rules.json      各網站的文字規則（有版本號，可熱修補）
