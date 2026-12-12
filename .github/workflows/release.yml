@@ -1,0 +1,65 @@
+# 自動打包：推送 v 開頭的標籤（例如 v1.41.0）→ 測試 → 在 Windows 上打包 → 建立 GitHub Release。
+# 在 Actions 頁面手動按「Run workflow」：只打包測試用的 exe（Artifacts 下載，保留 7 天），不建立 Release。
+# 不需要任何密碼或金鑰：建立 Release 用的是 GitHub 每次自動提供的臨時權限（GITHUB_TOKEN）。
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 確認標籤和程式版本一致
+        if: startsWith(github.ref, 'refs/tags/')
+        run: python tools/check_version.py "${{ github.ref_name }}"
+      - run: pip install -r requirements.txt
+      - name: 執行測試（不含需要瀏覽器的測試）
+        run: python -m unittest discover tests
+
+  build:
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pyinstaller
+      - name: 打包 exe
+        run: python tools/build_exe.py --cli
+      - name: 計算 SHA-256
+        shell: pwsh
+        run: |
+          Get-ChildItem dist\*.exe | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content -Encoding ascii dist\SHA256SUMS.txt
+          Get-Content dist\SHA256SUMS.txt
+      - name: 上傳測試用檔案（手動執行時）
+        if: "!startsWith(github.ref, 'refs/tags/')"
+        uses: actions/upload-artifact@v4
+        with:
+          name: AIUsageDashboard-${{ github.sha }}
+          path: |
+            dist/*.exe
+            dist/SHA256SUMS.txt
+          retention-days: 7
+      - name: 建立 Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.exe
+            dist/SHA256SUMS.txt
+          generate_release_notes: true

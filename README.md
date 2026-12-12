@@ -95,7 +95,7 @@ AI sites (signed-in tabs) ──► Chrome extension ──► local Python app 
 
 - Buy, upgrade, subscribe, claim offers, or use a free reset. It never clicks such buttons: a hard-coded block in `lib/page.js` refuses any button whose text or label says buy, upgrade, subscribe, pay, claim, redeem, sign out or delete, and the site rules file cannot change that.
 - Change settings. The only clicks are opening menus that show usage: the Gemini Notebook settings gear and its "Usage" item (fallback only), and the account menu on Google Flow and Higgsfield.
-- Run code from the rules file. Site rules (`site_rules.json`) contain only text patterns and on/off switches; both the app and the extension check every pattern before using it. The app connects to GitHub (`raw.githubusercontent.com`, this repository only) only when you click **Check for updates**.
+- Run code from the rules file. Site rules (`site_rules.json`) contain only text patterns and on/off switches; both the app and the extension check every pattern before using it. The app downloads rules (`raw.githubusercontent.com`, this repository only) only when you click **Check for updates**.
 - Read anything on its own. Pages are read only when you click **Read** or **Read all**. While the app is open, the extension keeps a local connection to it (and re-checks every 30 seconds), but that only waits for your click.
 
 **Why each permission is needed**
@@ -129,19 +129,36 @@ API quotas can refresh automatically every 5 / 15 / 30 / 60 minutes.
 
 ## Install and run (Windows)
 
+**Easiest: download the exe.** Get `AIUsageDashboard.exe` from this repository's
+[Releases](https://github.com/AbelNP/ai-usage-dashboard/releases/latest); no Python needed. GitHub Actions builds it
+from the public source code, and `SHA256SUMS.txt` on the same page lets you verify the file. The exe is not code-signed,
+so Windows SmartScreen may warn on first run: choose *More info → Run anyway*. On start-up (at most once a day) the app
+checks for a newer release and only shows a notice; it never downloads or installs anything. You can turn this off in Settings.
+
+From source:
+
 1. Install [Python 3.10+](https://www.python.org/downloads/windows/). Tick *Add python.exe to PATH* and keep the *tcl/tk* option.
 2. Double-click `run.bat`. The first run creates a virtual environment and installs dependencies.
 3. The built-in help (❓) opens on first launch. Follow it to install the extension, and enter API keys under ⚙ Settings.
 
 ### Build a single .exe
 
-Double-click `build.bat`. The executable is written to `dist\AIUsageDashboard.exe` and runs on PCs without Python. If you are upgrading from an older version, delete `.venv` first.
+Double-click `build.bat`. The executable is written to `dist\AIUsageDashboard.exe` and runs on PCs without Python. If you are upgrading from an older version, delete `.venv` first. The PyInstaller options live in `tools/build_exe.py`, shared by `build.bat` and GitHub Actions.
+
+### Releasing (maintainers)
+
+1. Bump `__version__` in `quota_monitor/__init__.py` (for example `1.41.0`), commit and push to `main`.
+2. Create and push the matching tag: `git tag v1.41.0`, then `git push origin v1.41.0`.
+3. GitHub Actions (`.github/workflows/release.yml`) runs the tests, checks that the tag matches `__version__`, builds on Windows and publishes a Release with the exe and `SHA256SUMS.txt`. No secrets are needed.
+
+To try a build without publishing, open Actions → *Release* → *Run workflow*; the exe is attached to that run as an artifact for 7 days.
 
 ## Keys and privacy
 
 - API keys are stored in **Windows Credential Manager** (service name `AIQuotaMonitor`), never in files. Environment variables such as `DEEPSEEK_API_KEY` also work and take precedence.
 - Other settings are saved in `%APPDATA%\AIQuotaMonitor\config.json`. (Storage locations keep the app's former name, AI Quota Monitor, so existing keys and settings carry over.)
 - API keys are sent only to each service's official API (`api.deepseek.com`, `api.typesafe.ai`, `api.poe.com`).
+- The update check only reads this repository's public latest version from `api.github.com` and sends no data. Turn it off under ⚙ Settings → General.
 - Page text that is read stays on your computer and is not saved to disk; only the card numbers are cached. See [Extension security](#extension-security-what-it-can-and-cannot-do).
 
 ## Development
@@ -171,6 +188,7 @@ quota_monitor/
   ext_bridge.py          extension mode: local server, opening the normal browser
   diagnose.py            failure diagnosis (login / bot check / selector / load) and health lights
   site_rules.py          versioned site rules: load, validate, update from GitHub, reset
+  updater.py             new-version check (GitHub latest release, notice only)
   chrome_extension/      the connector extension (Manifest V3)
     background.js        connection to the app and the read flow
     site_rules.json      versioned text rules per site (hot-patchable)

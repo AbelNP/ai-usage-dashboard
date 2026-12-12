@@ -12,7 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 from tkinter import messagebox, ttk
 
 from . import __version__
-from . import agy_cli, config, diagnose, ext_bridge, help_text, links, ranking, site_rules, web_cache, web_reader
+from . import (agy_cli, config, diagnose, ext_bridge, help_text, links, ranking, site_rules, updater,
+               web_cache, web_reader)
 from .sites import CATEGORIES as SITE_CATEGORIES
 from .providers import PROVIDERS
 from .providers.base import Metric, ProviderResult, describe_error
@@ -696,6 +697,14 @@ class SettingsDialog(tk.Toplevel):
 
     def _general_tab(self, nb) -> ttk.Frame:
         f = ttk.Frame(nb, padding=12)
+        up = ttk.Frame(f)
+        up.pack(anchor="w", fill="x", pady=(0, 10))
+        self.check_updates_var = tk.BooleanVar(value=bool(self.settings.get("check_updates", True)))
+        ttk.Checkbutton(up, text="啟動時檢查有沒有新版本（最多一天一次，只提示、不自動安裝）",
+                        variable=self.check_updates_var).pack(side="left")
+        if hasattr(self.master, "check_updates"):
+            ttk.Button(up, text="立即檢查", command=lambda: self.master.check_updates(manual=True)).pack(
+                side="left", padx=(8, 0))
         ttk.Label(f, text="金鑰儲存在 Windows 認證管理員（服務名稱 AIQuotaMonitor），\n"
                           "其餘設定存在：\n" + str(config.config_path()),
                   justify="left").pack(anchor="w")
@@ -748,6 +757,7 @@ class SettingsDialog(tk.Toplevel):
                 raise ValueError("Google Flow 點數請填整數，例如每天 50、每月 1000")
             web.setdefault("credit_daily", {})["flow"] = int(fd) if fd else 0
             web.setdefault("credit_totals", {})["flow"] = int(ft) if ft else 0
+            self.settings["check_updates"] = bool(self.check_updates_var.get())
             web["mode"] = self.MODES[self.web_mode.get()]
             web["browser"] = self.BROWSERS[self.web_browser.get()]
             web["headless"] = bool(self.web_headless.get())
@@ -793,6 +803,10 @@ class App(tk.Tk):
         top = ttk.Frame(self, padding=(14, 12), style="Top.TFrame")
         top.pack(fill="x")
         ttk.Label(top, text="AI Usage Dashboard", style="AppTitle.TLabel").pack(side="left")
+        # 有新版時才顯示；按下去用瀏覽器打開下載頁（不自動下載、不自動安裝）
+        self.update_url = updater.RELEASES_URL
+        self.update_btn = ttk.Button(top, text="", style="Update.TButton",
+                                     command=lambda: webbrowser.open(self.update_url))
         ttk.Button(top, text="⚙ 設定", command=self.open_settings).pack(side="right")
         ttk.Button(top, text="❓ 使用說明", command=self.open_help).pack(side="right", padx=(0, 6))
         self.links_btn = ttk.Button(top, text="🌐 用量頁面", command=self._show_links_menu)
@@ -850,6 +864,7 @@ class App(tk.Tk):
             config.save_settings(self.settings)
             self.after(600, self.open_help)
         self._schedule_auto()
+        self.after(5000, self._auto_update_check)
 
     # ---- 樣式
     def _setup_style(self) -> None:
@@ -888,6 +903,7 @@ class App(tk.Tk):
         s.configure("OverviewName.TLabel", background="#FFFFFF", font=(f, 9, "bold"))
         s.configure("OverviewValue.TLabel", background="#FFFFFF", font=(f, 9, "bold"))
         s.configure("OverviewSub.TLabel", background="#FFFFFF", foreground="#5F6368", font=(f, 8))
+        s.configure("Update.TButton", foreground="#1E8E3E", font=(f, 10, "bold"))
         s.configure("Section.TLabel", foreground="#1A73E8", font=(f, 9, "bold"))  # 設定裡的分類標題
         s.configure("Deadline.TLabel", background="#FCE8E6", foreground="#C5221F", font=(f, 10, "bold"))
         s.configure("Status.TLabel", background="#E8EAED", foreground="#3C4043", font=(f, 9))
@@ -990,6 +1006,8 @@ class App(tk.Tk):
                     if self.agy_retry:
                         self.agy_retry = False
                         self.read_web(["antigravity"], use_cli=False)
+                elif kind == "update":
+                    self._update_checked(bool(key), res)
                 elif kind == "agy_fail":
                     # agy 指令讀不到：改用原本的瀏覽器讀取（正在讀其他網站就等讀完再補）
                     self.agy_fail_reason = res
@@ -1534,6 +1552,43 @@ class App(tk.Tk):
 
     def open_help(self, select: str | None = None) -> None:
         HelpDialog(self, self.font, select=select, on_open_settings=self.open_settings)
+
+    # ---- 檢查新版本
+    def _auto_update_check(self) -> None:
+        if updater.due(self.settings):
+            self.check_updates(manual=False)
+
+    def check_updates(self, manual: bool = True) -> None:
+        """在背景向 GitHub 查最新的正式版；結果交給 _poll 在主執行緒處理。"""
+        def job():
+            try:
+                res = updater.latest_release()
+            except Exception as exc:  # noqa: BLE001
+                res = exc
+            self.results.put(("update", "manual" if manual else "", res))
+        threading.Thread(target=job, daemon=True).start()
+
+    def _update_checked(self, manual: bool, res) -> None:
+        import time
+        if isinstance(res, Exception):
+            if manual:
+                messagebox.showerror("檢查新版本", "無法連到 GitHub 檢查新版本：\n" + describe_error(res), parent=self)
+            return  # 自動檢查失敗就安靜跳過，下次啟動再查
+        self.settings["last_update_check"] = int(time.time())
+        config.save_settings(self.settings)
+        if res and updater.is_newer(res.version):
+            self.update_url = res.url
+            self.update_btn.configure(text=f"⬆ 有新版 v{res.version}，按此下載")
+            if not self.update_btn.winfo_ismapped():
+                self.update_btn.pack(side="left", padx=(12, 0))
+            if manual and messagebox.askyesno(
+                    "檢查新版本", f"有新版 v{res.version}（目前 v{__version__}）。\n要打開下載頁嗎？", parent=self):
+                webbrowser.open(self.update_url)
+        else:
+            if self.update_btn.winfo_ismapped():
+                self.update_btn.pack_forget()
+            if manual:
+                messagebox.showinfo("檢查新版本", f"目前 v{__version__} 已是最新版。", parent=self)
 
     def open_settings(self) -> None:
         SettingsDialog(self, self.settings, on_save=self._after_settings_saved)
