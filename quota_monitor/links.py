@@ -65,6 +65,13 @@ QUICK_LINKS = [
     ("Muse Code", "#1C2B33", [
         ("用量（dev.meta.ai/usage）", "https://dev.meta.ai/usage"),
     ], "Muse Code 有 5 小時和每週兩種額度，在 dev.meta.ai 的 Usage 頁查看。"),
+    ("即夢", "#2B5BFF", [
+        ("即夢首頁（右上角積分）", "https://jimeng.jianying.com/ai-tool/home"),
+    ], "即夢（字節跳動）的圖片／影片生成用積分計算，會員每月有積分，免費帳號每天有贈送積分。"),
+    ("可靈 Kling", "#00C2A8", [
+        ("可靈（國際版）", "https://app.klingai.com/global/"),
+        ("可靈（中國大陸版）", "https://klingai.kuaishou.com/"),
+    ], "可靈（快手）的影片生成用靈感值計算，在網頁右上角可看剩餘靈感值。"),
     ("Poe", "#5D5CDE", [
         ("API 金鑰（建立金鑰）", "https://poe.com/api/keys"),
         ("訂閱與點數", "https://poe.com/settings"),

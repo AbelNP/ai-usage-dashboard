@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI Usage Dashboard 連接器",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "description": "讓「AI Usage Dashboard」用你平常瀏覽器的登入狀態讀取各家 AI 的用量頁面。只在你於程式中按下「讀取」時動作。",
   "permissions": [
     "scripting",
@@ -31,6 +31,12 @@
     "https://github.com/*",
     "https://muse.ai/*",
     "https://dev.meta.ai/*",
+    "https://jimeng.jianying.com/*",
+    "https://klingai.com/*",
+    "https://*.klingai.com/*",
+    "https://kling.ai/*",
+    "https://*.kling.ai/*",
+    "https://klingai.kuaishou.com/*",
     "http://127.0.0.1/*"
   ],
   "background": {

@@ -3,7 +3,7 @@
 GENERAL = """\
 本程式有兩個分頁：
 
-【📊 網頁額度】Claude、ChatGPT、Grok、Gemini、Google Flow、Antigravity、Gemini Notebook、Copilot、Perplexity、Qwen、Kimi、Manus、Higgsfield、Cursor、GitHub Copilot、Muse、Muse Code 的訂閱／免費版額度
+【📊 網頁額度】Claude、ChatGPT、Grok、Gemini、Google Flow、Antigravity、Gemini Notebook、Copilot、Perplexity、Qwen、Kimi、Manus、Higgsfield、Cursor、GitHub Copilot、Muse、Muse Code、即夢、可靈的訂閱／免費版額度
   透過你平常的 Chrome（沿用你已經登入的帳號）打開各家用量頁面，讀出百分比、剩餘量、重置時間。
   第一次使用前，要在 Chrome 安裝本程式附的小擴充功能（只需一次，詳見「網頁額度」分頁的說明）。
 
@@ -53,6 +53,7 @@ Chrome 136 起，為了安全，不允許外部程式直接控制你平常使用
     卡片的「自動處理紀錄」會寫「… API 讀取失敗（原因），改讀畫面」。
     API 網址和欄位參考開源專案 CodexBar（MIT 授權）；token 只在網頁裡即時使用，不會存下來或送出。
   • 1.38.0（擴充功能 1.18.0）起，Muse（muse.ai）和 Muse Code（dev.meta.ai）也先用網站自己的資料讀取。
+  • 1.39.0（擴充功能 1.19.0）起，加入影片生成的即夢和可靈（點數制）。
   • Claude、Grok 的網頁常常先畫出左邊的對話清單、用量區塊晚很多才出現：擴充功能 1.15.0 起會等到用量出現，
     還沒出現就先在背景重新載入一次（不打擾你），仍不行才短暫切到前景。
   • 健康燈號：每張卡片名稱前的圓點，綠＝正常、黃＝注意（顯示的是舊資料，或可靠度低／太久沒更新）、
@@ -75,7 +76,7 @@ Chrome 136 起，為了安全，不允許外部程式直接控制你平常使用
     並在 edge://extensions 用同樣方式安裝（「開發人員模式」在左下角）。
 
 擴充功能做什麼、不做什麼：
-  • 只能讀取 manifest.json 列出的 AI 網站（claude.ai、chatgpt.com、grok.com、gemini.google.com、cursor.com、github.com、muse.ai、dev.meta.ai…）。
+  • 只能讀取 manifest.json 列出的 AI 網站（claude.ai、chatgpt.com、grok.com、gemini.google.com、cursor.com、github.com、muse.ai、dev.meta.ai、jimeng.jianying.com、klingai.com…）。
   • 只在你按「讀取」時動作；讀到的頁面文字只送回本機（127.0.0.1）上的本程式。
   • 每次讀取都使用新的隨機通行碼，其他網頁無法冒用；常駐連線只接受瀏覽器擴充功能連入（本機埠 47821～47823）。
   • Chrome 啟動時若提示「停用開發人員模式擴充功能」，選擇保留即可。
@@ -179,6 +180,18 @@ Muse Code（Meta，dev.meta.ai）：
   讀不到時改讀 dev.meta.ai/usage 的畫面文字。
   註：只讀網頁版的團隊額度，不讀 muse 指令列工具（muse login）的登入資料。
   ⚠ 需要擴充功能 1.18.0 版：請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
+
+即夢（字節跳動，jimeng.jianying.com）：
+  呼叫網頁自己的積分 API（/commerce/v1/benefits/user_credit）：剩餘積分合計，以及會員、贈送、購買積分各多少，
+  和最近一批積分的到期時間。只讀取，不會幫你領取每日贈送積分（要領請自己到網站上領）。
+  API 網址和欄位是開源社群整理的（非官方文件），即夢改版時會改讀畫面文字。
+  ⚠ 需要擴充功能 1.19.0 版：請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
+
+可靈 Kling（快手，app.klingai.com）：
+  呼叫網頁自己的點數 API（/api/account/point）：剩餘靈感值。讀不到時改讀畫面文字。
+  中國大陸版請在「設定 → 網頁讀取」把網址改成 https://klingai.kuaishou.com/。
+  API 網址和欄位是開源社群整理的（非官方文件）。
+  ⚠ 需要擴充功能 1.19.0 版：請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
 
 Manus：
   讀取 manus.im「設定 → 用量與計費」：剩餘積分、其中的免費點數，以及每日刷新積分與刷新時間
