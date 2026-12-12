@@ -1,4 +1,4 @@
-"""網站用量 API（Claude、ChatGPT、Cursor）、Poe 點數 API、GitHub Copilot 用量頁的測試。
+"""網站用量 API（Claude、ChatGPT、Cursor、Muse、Muse Code）、Poe 點數 API、GitHub Copilot 用量頁的測試。
 
   • 用量 API 區塊（【用量 API】…）的解析：不需要瀏覽器。
   • Poe：用本機假伺服器模擬 api.poe.com。
@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -205,6 +206,31 @@ CURSOR_SUMMARY = {
                                  "autoPercentUsed": 40, "apiPercentUsed": 80},
                         "onDemand": {"enabled": True, "used": 250, "limit": 1000}},
 }
+MUSE_ACTION = "40" + "ab12" * 10
+MUSE_CHUNK = ('(0,r.createServerReference)("%s",r.callServer,void 0,r.findSourceMapURL,"fetchSubscriptionAction");'
+              % MUSE_ACTION)
+MUSE_PAGE = ('<html><head><title>muse-page</title><script src="/_next/static/chunks/app-1.js"></script>'
+             '<script src="/_next/static/chunks/settings-2.js"></script></head><body>muse-page 畫面</body></html>')
+
+
+def muse_flight():
+    sub = {"usage": {"percentUsed": 3, "resetsAt": int(time.time()) + 3 * 86400},
+           "usageRowValueLabel": "3% used (2.8B tokens left)", "tier": {"name": "Power"},
+           "email": "someone@example.com", "topupBalance": 1_500_000, "topupTotal": 5_000_000,
+           "topupRowValueLabel": "1.2M tokens left",
+           "agreement": {"currentPeriodEndTime": int(time.time()) + 20 * 86400}}
+    return '0:{"a":"$@1","f":"","b":"build"}\n1:' + json.dumps({"success": True, "subscription": sub}) + "\n"
+
+
+def muse_code_quota():
+    now = int(time.time())
+    return {"subscription_quota": {"tier": "Muse Code Power Usage",
+                                   "window_weighted_used": "250", "window_weighted_limit": "1000",
+                                   "window_resets_at": now + 7200, "window_duration_secs": 18000,
+                                   "weekly_weighted_used": "1200", "weekly_weighted_limit": "10000",
+                                   "weekly_resets_at": now + 4 * 86400}}
+
+
 PAGE = "<html><head><title>{t}</title></head><body><h1>{t}</h1><p>畫面上沒有用量數字</p></body></html>"
 
 
@@ -224,8 +250,12 @@ class UsageApiHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urlparse(self.path)
-        if u.path in ("/claude-page", "/chatgpt-page", "/cursor-page"):
+        if u.path in ("/claude-page", "/chatgpt-page", "/cursor-page", "/muse_code-page"):
             return self._send(200, PAGE.format(t=u.path.strip("/")), "text/html")
+        if u.path == "/muse-page":
+            return self._send(200, MUSE_PAGE, "text/html")
+        if u.path.startswith("/_next/static/chunks/"):  # 網站的 JS 檔：不需要登入
+            return self._send(200, MUSE_CHUNK if "settings" in u.path else "console.log(1)", "application/javascript")
         if not self.logged_in:
             return self._send(401, {"error": "not logged in"})
         bearer = self.headers.get("Authorization") == "Bearer test-chatgpt-token"
@@ -240,11 +270,23 @@ class UsageApiHandler(BaseHTTPRequestHandler):
                 {"status": "available", "title": "完整重置（每週 + 5 小時）", "description": "免費",
                  "expires_at": "2026-12-20T04:00:00Z", "is_supported_by_plan": True}]} if bearer else None,
             "/api/usage-summary": CURSOR_SUMMARY,
+            "/api/portal/teams": {"teams": [{"team_id": 987654, "team_name": "Alex's Team"}]},
+            "/api/portal/teams/987654/subscription-quota": muse_code_quota(),
         }
         body = routes.get(u.path)
         if body is None:
             return self._send(404, {"error": "not found"})
         self._send(200, body)
+
+    def do_POST(self):
+        # muse.ai 的 server action：要帶對的 Next-Action 才回訂閱資料
+        n = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(n) or b"null")
+        if not self.logged_in:
+            return self._send(401, "not logged in", "text/plain")
+        if self.path != "/" or self.headers.get("Next-Action") != MUSE_ACTION or body != [{"includeAgreement": True}]:
+            return self._send(404, "unknown action", "text/plain")
+        self._send(200, muse_flight(), "text/x-component")
 
 
 @unittest.skipUnless(os.environ.get("TEST_CHROMIUM_PATH"), "未設定 TEST_CHROMIUM_PATH")
@@ -261,7 +303,9 @@ class RealUsageApiTests(unittest.TestCase):
         base = f"http://127.0.0.1:{srv.server_port}"
         sites = [("claude", "Claude 訂閱", base + "/claude-page"),
                  ("chatgpt", "ChatGPT", base + "/chatgpt-page"),
-                 ("cursor", "Cursor", base + "/cursor-page")]
+                 ("cursor", "Cursor", base + "/cursor-page"),
+                 ("muse", "Muse", base + "/muse-page"),
+                 ("muse_code", "Muse Code", base + "/muse_code-page")]
         ext = str(ext_bridge.bundled_extension_dir())
         c = Collector()
         with sync_playwright() as p:
@@ -274,7 +318,7 @@ class RealUsageApiTests(unittest.TestCase):
                     ctx.wait_for_event("serviceworker", timeout=15_000)
                 bridge = ext_bridge.Bridge(opener=lambda u: ctx.new_page().goto(u), ports=())
                 bridge.start(sites, "chrome", c.on_result, c.on_done)
-                for _ in range(160):
+                for _ in range(400):
                     if c.done.is_set():
                         break
                     keep.wait_for_timeout(500)
@@ -291,7 +335,7 @@ class RealUsageApiTests(unittest.TestCase):
         for key, res in results.items():
             text = res.raw.get("page_text", "")
             self.assertIn("用用量 API 直接讀到", res.raw.get("click_log", ""), (key, res.raw.get("click_log")))
-            for secret in ("test-chatgpt-token", "someone@example.com", "Alex", ORG, "api-only"):
+            for secret in ("test-chatgpt-token", "someone@example.com", "Alex", ORG, "api-only", "987654", MUSE_ACTION):
                 self.assertNotIn(secret, text, key)  # token、帳號、組織名稱都不回傳
             web_reader.apply_site_parser(res, key)
             web_reader.apply_plan(res, key)
@@ -316,6 +360,17 @@ class RealUsageApiTests(unittest.TestCase):
         from quota_monitor import ranking
         r = ranking.rank_one("cursor", "Cursor", results["cursor"])
         self.assertAlmostEqual(r.remaining, 0.4)  # 看方案總額度，不看細項或超額用量
+
+        muse = [(m.label, m.value) for m in results["muse"].metrics]
+        self.assertEqual(muse[:5], [("方案", "Muse Power"), ("每週額度（已使用）", "3%"), ("本週剩餘", "2.8B tokens"),
+                                    ("額外 tokens", "1.2M tokens"), ("方案續訂", muse[4][1])])
+        self.assertRegex(muse[4][1], r"^\d{1,2}/\d{1,2}$")
+        self.assertTrue(results["muse"].metrics[1].hint.endswith("重設"))
+
+        mc = [(m.label, m.value) for m in results["muse_code"].metrics]
+        self.assertEqual(mc[:3], [("方案", "Muse Code Power Usage"), ("5 小時（已使用）", "25%"), ("每週（已使用）", "12%")])
+        r = ranking.rank_one("muse_code", "Muse Code", results["muse_code"])
+        self.assertIsNotNone(r)
 
     def test_falls_back_to_page_when_not_logged_in(self):
         sys.path.insert(0, str(Path(__file__).resolve().parent))

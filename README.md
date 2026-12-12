@@ -11,7 +11,7 @@ A Windows desktop app (Python + tkinter) that shows how much of your AI subscrip
 ## Features
 
 - **📊 Web quotas** – reads the usage pages of your subscriptions (or free plans) through your everyday Chrome, so you stay signed in with your own accounts:
-  Claude, ChatGPT, Grok, Gemini, Antigravity, Gemini Notebook, Google Flow, Higgsfield, Copilot, Perplexity, Qwen, Kimi, Manus, Cursor and GitHub Copilot.
+  Claude, ChatGPT, Grok, Gemini, Antigravity, Gemini Notebook, Google Flow, Higgsfield, Copilot, Perplexity, Qwen, Kimi, Manus, Cursor, GitHub Copilot, Muse (muse.ai) and Muse Code (dev.meta.ai).
   - Usage bars for 5-hour / daily / weekly limits, with reset times and countdowns.
   - Detects your plan name (e.g. Claude Pro, ChatGPT Plus, Google AI Pro); you can override it in Settings.
   - Credit-based services: converts "credits left" into "used / total" (e.g. Google Flow 50 per day + 1,000 per month, Higgsfield monthly credits and reset day).
@@ -42,6 +42,8 @@ Notes:
 
 - The extension only talks to the local app, and every read uses a new random token.
 - Claude, ChatGPT and Cursor usage is read from each site's own usage API, called inside the signed-in tab (`/api/organizations/{org}/usage`, `backend-api/wham/usage`, `/api/usage-summary`), so the app does not wait for the page to draw or click any menu. Only numbers, reset times and the plan name are returned (no account name, email or token). If the API fails (not signed in, site changed), the page text is read as before.
+- Muse (muse.ai) has no usage API. Inside the signed-in settings tab, the extension finds the settings dialog's Next.js server action (`fetchSubscriptionAction`) in the page's own scripts and calls it: weekly usage %, reset time, tokens left and top-up tokens. The action ID changes with each muse.ai deploy; if it cannot be found, the page text is read.
+- Muse Code is read from `dev.meta.ai`'s own API (`/api/portal/teams/{id}/subscription-quota`): 5-hour and weekly usage. Team names and IDs are not returned.
 - GitHub Copilot is read from the Usage section of `github.com/settings/copilot` (AI credits used this cycle).
 - ChatGPT's free usage-limit resets are read from ChatGPT's own `wham/rate-limit-reset-credits` API inside the signed-in tab (the session token is used in the page only and never returned or stored); if that fails, the page text is used.
 - Gemini Notebook usage and Google Flow credits are read by calling the page's own RPC from inside the signed-in tab, so no menu needs to be opened. The page token is read fresh each time and never stored.
@@ -73,7 +75,7 @@ AI sites (signed-in tabs) ──► Chrome extension ──► local Python app 
 **What it reads**
 
 - The visible text of each usage page you enabled (for example `claude.ai/new#settings/usage`).
-- For some sites, the usage data the site's own page asks for: Claude, ChatGPT and Cursor (their usage APIs), Gemini Notebook and Google Flow (the page's RPC), ChatGPT free resets (`wham/rate-limit-reset-credits`), Antigravity (a copy of the `GetUserQuotaSummary` response the page receives).
+- For some sites, the usage data the site's own page asks for: Claude, ChatGPT, Cursor and Muse Code (their usage APIs), Muse (the settings server action), Gemini Notebook and Google Flow (the page's RPC), ChatGPT free resets (`wham/rate-limit-reset-credits`), Antigravity (a copy of the `GetUserQuotaSummary` response the page receives).
 
 **What it does not read**
 
@@ -183,6 +185,6 @@ To add an API provider, add a module with `fetch(settings, secrets) -> ProviderR
 
 [MIT](LICENSE)
 
-The usage API endpoints and response fields for Claude, ChatGPT (`wham/usage`), Cursor and Poe were learned from [CodexBar](https://github.com/steipete/CodexBar) (MIT License, © Peter Steinberger). The code here is written separately; CodexBar's cookie and token import is not used.
+The usage API endpoints and response fields for Claude, ChatGPT (`wham/usage`), Cursor, Poe, Muse and Muse Code were learned from [CodexBar](https://github.com/steipete/CodexBar) (MIT License, © Peter Steinberger). The code here is written separately; CodexBar's cookie and token import is not used.
 
-This project is not affiliated with Anthropic, OpenAI, xAI, Google, Microsoft, Perplexity, Alibaba, Moonshot AI, Higgsfield, DeepSeek, TypeSafe, Anysphere (Cursor), GitHub or Poe. All trademarks belong to their owners.
+This project is not affiliated with Anthropic, OpenAI, xAI, Google, Microsoft, Perplexity, Alibaba, Moonshot AI, Higgsfield, DeepSeek, TypeSafe, Anysphere (Cursor), GitHub, Poe or Meta. All trademarks belong to their owners.

@@ -4,7 +4,7 @@
 
 在 Windows 上用圖形介面查詢 AI 服務的額度：
 
-- **📊 網頁額度**：透過你平常的 Chrome（沿用已登入的帳號，需安裝附帶的擴充功能），讀取 Claude、ChatGPT、Grok、Gemini、Google Flow、Antigravity、Gemini Notebook、Copilot、Perplexity、Qwen、Kimi、Manus、Higgsfield、Cursor、GitHub Copilot 訂閱／免費版的用量頁面，按「🏆 建議用哪家」依剩餘額度與重設時間排出現在該優先用哪家，並顯示訂閱方案名稱（例如 Claude Pro、ChatGPT Plus；偵測不到時可在設定手動填寫）。
+- **📊 網頁額度**：透過你平常的 Chrome（沿用已登入的帳號，需安裝附帶的擴充功能），讀取 Claude、ChatGPT、Grok、Gemini、Google Flow、Antigravity、Gemini Notebook、Copilot、Perplexity、Qwen、Kimi、Manus、Higgsfield、Cursor、GitHub Copilot、Muse（muse.ai）、Muse Code（dev.meta.ai）訂閱／免費版的用量頁面，按「🏆 建議用哪家」依剩餘額度與重設時間排出現在該優先用哪家，並顯示訂閱方案名稱（例如 Claude Pro、ChatGPT Plus；偵測不到時可在設定手動填寫）。
 - **API 額度**：查詢 DeepSeek 開放平台的 API 帳戶餘額；檢查 TypeSafe（Jev）API 金鑰並列出可用模型；查詢 Poe 的點數餘額和最近用掉的點數。
 - **🔄 免費重設與 ⏰ 期限提醒**：顯示 ChatGPT「用量上限重設」、Claude「完整重設」與 Higgsfield 限時優惠的到期時間；3 天內到期紅色、7 天內橘色，分頁頂端列出最急的項目。
 - **點數換算**：Google Flow（每天 50＋每月 1,000 點）、Higgsfield（每月點數與重設日）換算成已使用比例。
@@ -33,6 +33,8 @@ Chrome 136 起，[不允許外部程式控制平常使用的 Chrome 設定檔](h
 擴充功能只讀取 manifest.json 列出的各家網站，只和本機的程式通訊，每次讀取使用新的隨機通行碼。
 Gemini Notebook 的用量和 Google Flow 的點數會在已登入的分頁裡直接呼叫網頁自己的 API 讀取，不用點選單（token 每次即時讀取、不會儲存；讀不到才改回點選單）。
 Claude、ChatGPT、Cursor 的用量直接在已登入的分頁裡呼叫網站自己的用量 API（`/api/organizations/{組織}/usage`、`backend-api/wham/usage`、`/api/usage-summary`），不用等畫面、不用點選單；只回傳數字、重設時間和方案名稱，不回傳帳號名稱、email 或 token。API 讀不到（沒登入、網站改版）才改讀畫面。
+Muse（muse.ai）沒有用量 API：擴充功能在已登入的設定頁裡，從網頁自己的程式找出設定視窗用的 Next.js server action（`fetchSubscriptionAction`）並呼叫它，讀出每週已使用 %、重設時間、剩餘 tokens 和加購 tokens。muse.ai 每次改版 action ID 都會換，找不到時改讀畫面。
+Muse Code 讀取 `dev.meta.ai` 自己的 API（`/api/portal/teams/{id}/subscription-quota`）：5 小時和每週額度，不回傳團隊名稱和 ID。
 GitHub Copilot 讀取 `github.com/settings/copilot` 的 Usage 區塊（本期用了多少 AI Credits）。
 ChatGPT 的「用量上限重設」直接在已登入的分頁裡呼叫 ChatGPT 自己的 API（wham/rate-limit-reset-credits）讀取，token 只在網頁裡使用、不回傳也不儲存；失敗才改讀畫面。
 Antigravity：電腦有裝官方指令工具 agy 時，優先用 `agy usage --json` 讀取（不必開網頁）；沒裝或失敗才用瀏覽器。瀏覽器讀法是在網頁裡記下網頁自己收到的用量 API 回應（GetUserQuotaSummary），背景分頁也讀得到，不碰 cookie 或 token。
@@ -61,7 +63,7 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 **會讀取什麼**
 
 - 你勾選的各家用量頁面上看得到的文字（例如 `claude.ai/new#settings/usage`）。
-- 部分網站改讀網頁自己會呼叫的用量資料：Claude、ChatGPT、Cursor（網站的用量 API）、Gemini Notebook、Google Flow（網頁的 RPC）、ChatGPT 免費重設（`wham/rate-limit-reset-credits`）、Antigravity（記下網頁收到的 `GetUserQuotaSummary` 回應）。
+- 部分網站改讀網頁自己會呼叫的用量資料：Claude、ChatGPT、Cursor、Muse Code（網站的用量 API）、Muse（設定視窗的 server action）、Gemini Notebook、Google Flow（網頁的 RPC）、ChatGPT 免費重設（`wham/rate-limit-reset-credits`）、Antigravity（記下網頁收到的 `GetUserQuotaSummary` 回應）。
 
 **不會讀取什麼**
 
@@ -182,6 +184,6 @@ tests/test_ext_bridge.py   同上，會用真的 Chromium 載入擴充功能跑�
 
 [MIT](LICENSE)
 
-Claude、ChatGPT（`wham/usage`）、Cursor、Poe 的用量 API 網址和回應欄位，參考自 [CodexBar](https://github.com/steipete/CodexBar)（MIT 授權，© Peter Steinberger）。本專案的程式是另外撰寫的，沒有使用 CodexBar 讀取 cookie、token 的做法。
+Claude、ChatGPT（`wham/usage`）、Cursor、Poe、Muse、Muse Code 的用量 API 網址和回應欄位，參考自 [CodexBar](https://github.com/steipete/CodexBar)（MIT 授權，© Peter Steinberger）。本專案的程式是另外撰寫的，沒有使用 CodexBar 讀取 cookie、token 的做法。
 
-本專案與 Anthropic、OpenAI、xAI、Google、Microsoft、Perplexity、阿里巴巴、Moonshot AI、Higgsfield、DeepSeek、TypeSafe、Anysphere（Cursor）、GitHub、Poe 無關，各商標屬於其所有人。
+本專案與 Anthropic、OpenAI、xAI、Google、Microsoft、Perplexity、阿里巴巴、Moonshot AI、Higgsfield、DeepSeek、TypeSafe、Anysphere（Cursor）、GitHub、Poe、Meta 無關，各商標屬於其所有人。

@@ -59,6 +59,12 @@ QUICK_LINKS = [
         ("Copilot 設定（Usage：本期 AI Credits）", "https://github.com/settings/copilot"),
         ("AI usage（帳單 → 各模型用量）", "https://github.com/settings/billing"),
     ], "GitHub Copilot 用 AI Credits 計價：Copilot 設定頁的 Usage 區塊顯示本期已用多少點。"),
+    ("Muse", "#0866FF", [
+        ("設定 → 一般（每週額度）", "https://muse.ai/?settings_tab=general"),
+    ], "Meta Muse 的 Free／Power／Max 方案共用每週 token 額度，在 muse.ai 設定的「一般」分頁。"),
+    ("Muse Code", "#1C2B33", [
+        ("用量（dev.meta.ai/usage）", "https://dev.meta.ai/usage"),
+    ], "Muse Code 有 5 小時和每週兩種額度，在 dev.meta.ai 的 Usage 頁查看。"),
     ("Poe", "#5D5CDE", [
         ("API 金鑰（建立金鑰）", "https://poe.com/api/keys"),
         ("訂閱與點數", "https://poe.com/settings"),

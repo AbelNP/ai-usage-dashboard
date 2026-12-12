@@ -34,16 +34,17 @@ class SiteAdapter:
 
 # 主畫面卡片的預設順序
 ORDER = ("claude", "chatgpt", "grok", "gemini", "antigravity", "notebook", "flow",
-         "higgsfield", "copilot", "perplexity", "qwen", "kimi", "manus", "cursor", "github_copilot")
+         "higgsfield", "copilot", "perplexity", "qwen", "kimi", "manus", "cursor", "github_copilot",
+         "muse", "muse_code")
 
 
 # 用一般的 import（不要用 importlib 依名稱載入）：PyInstaller 打包時才找得到這些檔案。
 # 放在最後面：各網站檔案會用到上面的 SiteAdapter、PLAN_SUFFIX。
 from . import (antigravity, chatgpt, claude, copilot, cursor, flow, gemini, github_copilot,  # noqa: E402
-               grok, higgsfield, kimi, manus, notebook, perplexity, qwen)
+               grok, higgsfield, kimi, manus, muse, muse_code, notebook, perplexity, qwen)
 
 _MODULES = {m.ADAPTER.key: m for m in (claude, chatgpt, grok, gemini, antigravity, notebook, flow,
                                          higgsfield, copilot, perplexity, qwen, kimi, manus, cursor,
-                                         github_copilot)}
+                                         github_copilot, muse, muse_code)}
 assert set(_MODULES) == set(ORDER), "sites/ 的檔案和 ORDER 對不起來"
 ADAPTERS: dict[str, SiteAdapter] = {key: _MODULES[key].ADAPTER for key in ORDER}
