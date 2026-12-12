@@ -15,6 +15,7 @@ importScripts(
   "sites/notebook.js", "sites/flow.js", "sites/higgsfield.js", "sites/copilot.js", "sites/perplexity.js",
   "sites/qwen.js", "sites/kimi.js", "sites/manus.js", "sites/cursor.js", "sites/github_copilot.js",
   "sites/muse.js", "sites/muse_code.js", "sites/jimeng.js", "sites/kling.js",
+  "sites/dreamina.js", "sites/hailuo.js",
 );
 
 // 判斷「畫面不再變化」時忽略時鐘／倒數（34:05:32 這種每秒都在變的數字）

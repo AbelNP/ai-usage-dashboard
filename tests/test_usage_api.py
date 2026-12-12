@@ -1,4 +1,4 @@
-"""網站用量 API（Claude、ChatGPT、Cursor、Muse、Muse Code、即夢、可靈）、Poe 點數 API、GitHub Copilot 用量頁的測試。
+"""網站用量 API（Claude、ChatGPT、Cursor、Muse、Muse Code、即夢、Dreamina、可靈）、Poe 點數 API、GitHub Copilot 用量頁的測試。
 
   • 用量 API 區塊（【用量 API】…）的解析：不需要瀏覽器。
   • Poe：用本機假伺服器模擬 api.poe.com。
@@ -120,6 +120,28 @@ class GithubCopilotTests(unittest.TestCase):
 NOW_MS = int(datetime.now(timezone.utc).timestamp() * 1000)
 
 
+class HailuoTests(unittest.TestCase):
+    def parse(self, text):
+        res = web_reader.result_from_text("海螺 Hailuo", "u", "https://hailuoai.video/", text,
+                                          web_reader.LOGIN_HINT_EXTENSION)
+        web_reader.apply_site_parser(res, "hailuo")
+        web_reader.apply_plan(res, "hailuo")
+        return [(m.label, m.value) for m in res.metrics]
+
+    def test_credit_formats(self):
+        self.assertEqual(self.parse("Create\nCredits\n1,250\nSubscribe"), [("剩餘點數", "1,250 點")])
+        self.assertEqual(self.parse("Explore\n1,250 Credits\nUpgrade"), [("剩餘點數", "1,250 點")])
+        self.assertEqual(self.parse("Pro Plan\nCredits: 860\nRenews on Jan 3"),
+                         [("方案", "Hailuo Pro"), ("剩餘點數", "860 點")])
+
+    def test_ranking_is_credit_based(self):
+        from quota_monitor import ranking
+        res = web_reader.result_from_text("海螺", "u", "https://hailuoai.video/", "860 Credits",
+                                          web_reader.LOGIN_HINT_EXTENSION)
+        web_reader.apply_site_parser(res, "hailuo")
+        self.assertEqual(ranking.rank_one("hailuo", "海螺", res).tier, "點數制")
+
+
 class PoeHandler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -231,6 +253,10 @@ def muse_code_quota():
                                    "weekly_resets_at": now + 4 * 86400}}
 
 
+# Dreamina：網頁載入時自己查一次積分（擴充功能的 capture.js 旁聽，網址 /jm* 才會注入）
+DREAMINA_PAGE = ("<html><head><title>jm-dreamina-page</title></head><body>dreamina 畫面"
+                 "<script>fetch('/commerce/v1/benefits/user_credit?aid=513695',{method:'POST',"
+                 "headers:{'appid':'513695','Content-Type':'application/json'},body:'{}'})</script></body></html>")
 PAGE = "<html><head><title>{t}</title></head><body><h1>{t}</h1><p>畫面上沒有用量數字</p></body></html>"
 
 
@@ -252,6 +278,8 @@ class UsageApiHandler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path in ("/claude-page", "/chatgpt-page", "/cursor-page", "/muse_code-page", "/jimeng-page", "/kling-page"):
             return self._send(200, PAGE.format(t=u.path.strip("/")), "text/html")
+        if u.path == "/jm-dreamina-page":
+            return self._send(200, DREAMINA_PAGE, "text/html")
         if u.path == "/muse-page":
             return self._send(200, MUSE_PAGE, "text/html")
         if u.path.startswith("/_next/static/chunks/"):  # 網站的 JS 檔：不需要登入
@@ -316,7 +344,8 @@ class RealUsageApiTests(unittest.TestCase):
                  ("muse", "Muse", base + "/muse-page"),
                  ("muse_code", "Muse Code", base + "/muse_code-page"),
                  ("jimeng", "即夢", base + "/jimeng-page"),
-                 ("kling", "可靈 Kling", base + "/kling-page")]
+                 ("kling", "可靈 Kling", base + "/kling-page"),
+                 ("dreamina", "Dreamina", base + "/jm-dreamina-page")]
         ext = str(ext_bridge.bundled_extension_dir())
         c = Collector()
         with sync_playwright() as p:
@@ -329,7 +358,7 @@ class RealUsageApiTests(unittest.TestCase):
                     ctx.wait_for_event("serviceworker", timeout=15_000)
                 bridge = ext_bridge.Bridge(opener=lambda u: ctx.new_page().goto(u), ports=())
                 bridge.start(sites, "chrome", c.on_result, c.on_done)
-                for _ in range(800):
+                for _ in range(1100):
                     if c.done.is_set():
                         break
                     keep.wait_for_timeout(500)
@@ -388,6 +417,10 @@ class RealUsageApiTests(unittest.TestCase):
                                   ("　└ 贈送積分", "66 點")])
         self.assertEqual(jm[4][0], "最近到期")
         self.assertEqual(ranking.rank_one("jimeng", "即夢", results["jimeng"]).tier, "點數制")
+
+        dm = [(m.label, m.value) for m in results["dreamina"].metrics]
+        self.assertEqual(dm[:4], [("方案", "Dreamina 會員"), ("剩餘積分", "166 點"), ("　└ 會員積分", "100 點"),
+                                  ("　└ 贈送積分", "66 點")])
 
         kl = [(m.label, m.value) for m in results["kling"].metrics]
         self.assertEqual(kl, [("剩餘靈感值", "66.50 點")])

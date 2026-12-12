@@ -11,7 +11,7 @@ A Windows desktop app (Python + tkinter) that shows how much of your AI subscrip
 ## Features
 
 - **📊 Web quotas** – reads the usage pages of your subscriptions (or free plans) through your everyday Chrome, so you stay signed in with your own accounts:
-  Claude, ChatGPT, Grok, Gemini, Antigravity, Gemini Notebook, Google Flow, Higgsfield, Copilot, Perplexity, Qwen, Kimi, Manus, Cursor, GitHub Copilot, Muse (muse.ai), Muse Code (dev.meta.ai), Jimeng (jimeng.jianying.com) and Kling (klingai.com).
+  Claude, ChatGPT, Grok, Gemini, Antigravity, Gemini Notebook, Google Flow, Higgsfield, Copilot, Perplexity, Qwen, Kimi, Manus, Cursor, GitHub Copilot, Muse (muse.ai), Muse Code (dev.meta.ai), Jimeng (jimeng.jianying.com), Dreamina (dreamina.capcut.com), Kling (klingai.com) and Hailuo (hailuoai.video).
   - Usage bars for 5-hour / daily / weekly limits, with reset times and countdowns.
   - Detects your plan name (e.g. Claude Pro, ChatGPT Plus, Google AI Pro); you can override it in Settings.
   - Credit-based services: converts "credits left" into "used / total" (e.g. Google Flow 50 per day + 1,000 per month, Higgsfield monthly credits and reset day).
@@ -45,6 +45,8 @@ Notes:
 - Muse (muse.ai) has no usage API. Inside the signed-in settings tab, the extension finds the settings dialog's Next.js server action (`fetchSubscriptionAction`) in the page's own scripts and calls it: weekly usage %, reset time, tokens left and top-up tokens. The action ID changes with each muse.ai deploy; if it cannot be found, the page text is read.
 - Muse Code is read from `dev.meta.ai`'s own API (`/api/portal/teams/{id}/subscription-quota`): 5-hour and weekly usage. Team names and IDs are not returned.
 - Jimeng and Kling (video generation, credit based) are read from the sites' own credit endpoints (`/commerce/v1/benefits/user_credit`, `/api/account/point`). These endpoints come from community open-source projects, not official documentation; if they fail, the page text is read.
+- Dreamina (Jimeng's international site) first uses the credit response the page itself receives, then calls the same `user_credit` endpoint on `commerce-api-sg.capcut.com` / `commerce.us.capcut.com` (signing approach learned from dreamina-api, MIT License), then falls back to the page text.
+- Hailuo has no known credit endpoint; the credits shown on the page are read.
 - GitHub Copilot is read from the Usage section of `github.com/settings/copilot` (AI credits used this cycle).
 - ChatGPT's free usage-limit resets are read from ChatGPT's own `wham/rate-limit-reset-credits` API inside the signed-in tab (the session token is used in the page only and never returned or stored); if that fails, the page text is used.
 - Gemini Notebook usage and Google Flow credits are read by calling the page's own RPC from inside the signed-in tab, so no menu needs to be opened. The page token is read fresh each time and never stored.
@@ -186,6 +188,6 @@ To add an API provider, add a module with `fetch(settings, secrets) -> ProviderR
 
 [MIT](LICENSE)
 
-The usage API endpoints and response fields for Claude, ChatGPT (`wham/usage`), Cursor, Poe, Muse and Muse Code were learned from [CodexBar](https://github.com/steipete/CodexBar) (MIT License, © Peter Steinberger). The Jimeng and Kling credit endpoints were learned from the open-source projects jimeng2api, jimeng-free-api-all and klingCreator. The code here is written separately; CodexBar's cookie and token import is not used.
+The usage API endpoints and response fields for Claude, ChatGPT (`wham/usage`), Cursor, Poe, Muse and Muse Code were learned from [CodexBar](https://github.com/steipete/CodexBar) (MIT License, © Peter Steinberger). The Jimeng, Dreamina and Kling credit endpoints were learned from the open-source projects jimeng2api, jimeng-free-api-all, klingCreator and dreamina-api (MIT License). The code here is written separately; CodexBar's cookie and token import is not used.
 
-This project is not affiliated with Anthropic, OpenAI, xAI, Google, Microsoft, Perplexity, Alibaba, Moonshot AI, Higgsfield, DeepSeek, TypeSafe, Anysphere (Cursor), GitHub, Poe, Meta, ByteDance or Kuaishou. All trademarks belong to their owners.
+This project is not affiliated with Anthropic, OpenAI, xAI, Google, Microsoft, Perplexity, Alibaba, Moonshot AI, Higgsfield, DeepSeek, TypeSafe, Anysphere (Cursor), GitHub, Poe, Meta, ByteDance, Kuaishou or MiniMax. All trademarks belong to their owners.
