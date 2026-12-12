@@ -27,5 +27,14 @@ class SitesTest(unittest.TestCase):
                          "Google AI Pro")
 
 
+class CategoryTests(unittest.TestCase):
+    def test_every_site_in_one_category(self):
+        from quota_monitor.sites import CATEGORIES, ORDER, category_of
+        keys = [k for _n, ks in CATEGORIES for k in ks]
+        self.assertEqual(sorted(keys), sorted(ORDER))
+        self.assertEqual(category_of("jimeng"), "影片／圖片創作")
+        self.assertEqual(category_of("kling"), "影片／圖片創作")
+
+
 if __name__ == "__main__":
     unittest.main()
