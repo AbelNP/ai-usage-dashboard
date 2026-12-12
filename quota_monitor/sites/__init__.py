@@ -47,4 +47,19 @@ _MODULES = {m.ADAPTER.key: m for m in (claude, chatgpt, grok, gemini, antigravit
                                          higgsfield, copilot, perplexity, qwen, kimi, manus, cursor,
                                          github_copilot, muse, muse_code, jimeng, kling)}
 assert set(_MODULES) == set(ORDER), "sites/ 的檔案和 ORDER 對不起來"
+
+# 「☑ 選擇項目」和設定裡的分類（依用途）：每個網站只能在一個分類裡
+CATEGORIES = (
+    ("對話助理", ("claude", "chatgpt", "grok", "gemini", "copilot", "qwen", "kimi")),
+    ("搜尋與研究", ("perplexity", "notebook")),
+    ("AI 代理", ("manus", "muse")),
+    ("程式開發", ("cursor", "github_copilot", "antigravity", "muse_code")),
+    ("影片／圖片創作", ("flow", "higgsfield", "jimeng", "kling")),
+)
+_in_categories = [k for _name, keys in CATEGORIES for k in keys]
+assert sorted(_in_categories) == sorted(ORDER), "CATEGORIES 和 ORDER 對不起來（每個網站要剛好出現一次）"
+
+
+def category_of(key: str) -> str:
+    return next((name for name, keys in CATEGORIES if key in keys), "")
 ADAPTERS: dict[str, SiteAdapter] = {key: _MODULES[key].ADAPTER for key in ORDER}
