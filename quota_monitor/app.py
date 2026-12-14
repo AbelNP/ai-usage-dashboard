@@ -589,62 +589,47 @@ class SettingsDialog(tk.Toplevel):
         self.web_headless = tk.BooleanVar(value=web.get("headless", False))
         ttk.Checkbutton(f, text="專用瀏覽器模式：讀取時隱藏視窗（較容易被網站的機器人驗證擋下）",
                         variable=self.web_headless).grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 6))
-        # 網站清單（依分類）：項目多，放在可以捲動的區塊，設定視窗才不會比螢幕還高
-        box = ttk.Frame(f)
-        box.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(4, 0))
-        bg = ttk.Style(self).lookup("TFrame", "background") or None
-        canvas = tk.Canvas(box, highlightthickness=0, bg=bg)
-        sb = ttk.Scrollbar(box, orient="vertical", command=canvas.yview)
-        canvas.configure(yscrollcommand=sb.set)
-        canvas.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
-        lst = ttk.Frame(canvas)
-        canvas.create_window((0, 0), window=lst, anchor="nw")
-        ttk.Label(lst, text="方案（空白＝自動偵測）").grid(row=0, column=3, sticky="w", padx=(6, 0))
+        # 網站清單：和「☑ 選擇項目」一樣依分類分組，每個分類一個子分頁（不用捲動區塊：
+        # Windows 上放在 Canvas 捲動區塊裡的勾選框會顯示成全空，容易誤按「儲存」把網站全關掉）
+        ttk.Label(f, text="勾選要顯示、要讀取的網站（和主畫面「☑ 選擇項目」是同一個設定）；網址和方案可以修改。",
+                  wraplength=600, justify="left").grid(row=4, column=0, columnspan=4, sticky="w", pady=(4, 2))
+        cats = ttk.Notebook(f)
+        cats.grid(row=5, column=0, columnspan=4, sticky="ew", pady=(0, 0))
         self.web_vars: dict[str, tuple[tk.BooleanVar, tk.StringVar, tk.StringVar]] = {}
-        ordered = [(cat, k) for cat, keys in SITE_CATEGORIES for k in keys if k in web_reader.DEFAULT_SITES]
-        i = 0
-        last_cat = None
-        for cat, key in ordered:
-            if cat != last_cat:  # 分類標題（例如「影片／圖片創作」）
-                ttk.Label(lst, text=cat, style="Section.TLabel").grid(row=i, column=0, columnspan=3, sticky="w",
-                                                                      pady=(6 if i else 0, 0))
-                last_cat = cat
-                i += 1
-            site = web_reader.DEFAULT_SITES[key]
-            ss = web["sites"].get(key, {})
-            en = tk.BooleanVar(value=ss.get("enabled", True))
-            url = tk.StringVar(value=ss.get("url") or site["url"])
-            ttk.Checkbutton(lst, text=site["name"], variable=en).grid(row=i, column=0, sticky="w", pady=2)
-            ttk.Entry(lst, textvariable=url, width=46).grid(row=i, column=1, columnspan=2, sticky="w", pady=2)
-            plan = tk.StringVar(value=ss.get("plan", ""))
-            ttk.Entry(lst, textvariable=plan, width=20).grid(row=i, column=3, sticky="w", padx=(6, 0), pady=2)
-            self.web_vars[key] = (en, url, plan)
-            i += 1
-        lst.update_idletasks()
-        scale = max(1.0, self.winfo_fpixels("1i") / 96)
-        canvas.configure(width=lst.winfo_reqwidth(), height=min(lst.winfo_reqheight(), int(430 * scale)),
-                         scrollregion=(0, 0, lst.winfo_reqwidth(), lst.winfo_reqheight()))
+        for cat, keys in SITE_CATEGORIES:
+            keys = [k for k in keys if k in web_reader.DEFAULT_SITES]
+            if not keys:
+                continue
+            tab = ttk.Frame(cats, padding=(8, 6))
+            cats.add(tab, text=cat)
+            group_var = tk.BooleanVar()
+            members: list[tk.BooleanVar] = []
 
-        def wheel(event):
-            if canvas.yview() == (0.0, 1.0):
-                return
-            step = -1 if getattr(event, "num", 0) == 4 or getattr(event, "delta", 0) > 0 else 1
-            canvas.yview_scroll(step * 2, "units")
+            def sync_group(members=members, group_var=group_var) -> None:
+                group_var.set(all(m.get() for m in members))
 
-        def bind_wheel(_e):
-            for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-                canvas.bind_all(seq, wheel)
+            def toggle_group(members=members, group_var=group_var) -> None:
+                for m in members:
+                    m.set(group_var.get())
 
-        def unbind_wheel(_e):
-            for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-                canvas.unbind_all(seq)
-
-        box.bind("<Enter>", bind_wheel)
-        box.bind("<Leave>", unbind_wheel)
-        self.bind("<Destroy>", unbind_wheel, add="+")
-        i = 4
-        row = i + 1
+            ttk.Checkbutton(tab, text=f"整組選取（{len(keys)}）", variable=group_var,
+                            command=toggle_group).grid(row=0, column=0, sticky="w", pady=(0, 4))
+            ttk.Label(tab, text="網址").grid(row=0, column=1, sticky="w", pady=(0, 4))
+            ttk.Label(tab, text="方案（空白＝自動偵測）").grid(row=0, column=2, sticky="w", padx=(6, 0), pady=(0, 4))
+            for r, key in enumerate(keys, start=1):
+                site = web_reader.DEFAULT_SITES[key]
+                ss = web["sites"].get(key, {})
+                en = tk.BooleanVar(value=ss.get("enabled", True))
+                ttk.Checkbutton(tab, text=site["name"], variable=en, command=sync_group).grid(
+                    row=r, column=0, sticky="w", padx=(0, 8), pady=2)
+                url = tk.StringVar(value=ss.get("url") or site["url"])
+                ttk.Entry(tab, textvariable=url, width=46).grid(row=r, column=1, sticky="w", pady=2)
+                plan = tk.StringVar(value=ss.get("plan", ""))
+                ttk.Entry(tab, textvariable=plan, width=20).grid(row=r, column=2, sticky="w", padx=(6, 0), pady=2)
+                self.web_vars[key] = (en, url, plan)
+                members.append(en)
+            sync_group()
+        row = 6
         # Grok 用量頁只寫重設日期，時間由使用者設定（每個帳號依訂閱時間不同）
         gr = web.get("weekly_reset", {}).get("grok", {})
         ttk.Label(f, text="Grok 每週重設").grid(row=row, column=0, sticky="w", pady=(10, 0))
