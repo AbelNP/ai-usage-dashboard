@@ -100,6 +100,46 @@ class ProviderTests(unittest.TestCase):
         self.assertTrue(res.notes)
 
 
+class SecretRedactionTests(unittest.TestCase):
+    """金鑰不能出現在錯誤訊息（GUI 卡片、aiud 的 JSON）裡。"""
+
+    def test_key_with_newline_is_rejected_without_echo(self):
+        from quota_monitor.providers import poe_provider
+
+        key = "sk-abcdef1234567890\nxyz"
+        for mod in (deepseek_provider, typesafe_provider, poe_provider):
+            res = mod.fetch({}, {"api_key": key})
+            self.assertEqual(res.status, "error", mod.NAME)
+            joined = " ".join(res.errors)
+            self.assertIn("空白或換行", joined)
+            self.assertNotIn("abcdef1234567890", joined)
+
+    def test_describe_error_redacts(self):
+        from quota_monitor.providers.base import describe_error, remember_secret
+
+        remember_secret("my-secret-token-123\n")
+        msgs = [
+            describe_error(ValueError("Invalid header value b'Bearer my-secret-token-123\\n'")),
+            describe_error(ValueError("Invalid return character in header: 'Bearer sk-zzzzzzzzzzzz9'")),
+            describe_error(ValueError("bad api_key=abcd1234efgh in request")),
+            describe_error(ValueError("leak my-secret-token-123 here")),
+        ]
+        for m in msgs:
+            self.assertNotIn("my-secret-token-123", m)
+            self.assertNotIn("zzzzzzzzzzzz9", m)
+            self.assertNotIn("abcd1234efgh", m)
+            self.assertIn("***", m)
+
+    def test_get_secrets_remembers_keys(self):
+        from unittest import mock
+
+        from quota_monitor.providers.base import describe_error
+
+        with mock.patch.dict("os.environ", {"POE_API_KEY": "poe-env-key-777777"}):
+            config.get_secrets("poe")
+        self.assertNotIn("poe-env-key-777777", describe_error(RuntimeError("x poe-env-key-777777 y")))
+
+
 class ConfigMigrationTests(unittest.TestCase):
     def test_old_config_migrates_to_chrome_and_deepseek_only(self):
         old = {"refresh_minutes": 30,

@@ -15,3 +15,6 @@ config.json
 settings.json
 browser-profile/
 *.zip
+
+# 擴充功能的配對碼（每台電腦自己產生）
+quota_monitor/chrome_extension/pair.json

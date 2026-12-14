@@ -817,7 +817,7 @@ def apply_weekly_reset(res: ProviderResult, weekday: int, hhmm: str,
     這次什麼都沒讀到（例如停在人機驗證頁）就不加：否則只有設定算出來的重設時間，
     卡片會被當成讀取成功（顯示「正常」、不改顯示上次的數字、也不顯示讀不到的原因）。
     """
-    if not res.metrics:
+    if not any(m.label != "方案" for m in res.metrics):
         return
     now = now or datetime.now()
     t = next_weekly_reset(weekday, hhmm, now)
@@ -883,8 +883,8 @@ def next_monthly_reset(day: int, hhmm: str, now: Optional[datetime] = None) -> d
 def apply_monthly_reset(res: ProviderResult, day: int, hhmm: str,
                         now: Optional[datetime] = None) -> None:
     """網頁沒寫重設時間的點數制網站：依設定的「每月幾號幾點」顯示下次重設與倒數。"""
-    if res.errors and not res.metrics:
-        return
+    if not any(m.label != "方案" for m in res.metrics):
+        return  # 沒讀到用量：不補「點數重設」（不然這張卡片會被當成讀取成功、蓋掉上次的點數）
     if any(any(w in f"{m.label} {m.hint}".lower() for w in RESET_WORDS) and m.value
            for m in res.metrics):
         return  # 網頁自己有寫重設時間，就照網頁

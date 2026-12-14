@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -18,6 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from ext_helper import paired_extension_dir  # noqa: E402
 from quota_monitor import ext_bridge, web_reader  # noqa: E402
 from test_web_reader import Handler as SiteHandler  # noqa: E402
 
@@ -54,11 +56,14 @@ SITES = [("claude", "Claude 訂閱", "https://claude.ai/settings/usage"),
 class SimulatedExtensionTests(unittest.TestCase):
     def setUp(self):
         os.environ.setdefault("NO_PROXY", "127.0.0.1")
+        self.env = mock.patch.dict(os.environ, {"APPDATA": tempfile.mkdtemp(prefix="aiud-pair-")})
+        self.env.start()
         self.opened = []
         self.bridge = ext_bridge.Bridge(opener=self.opened.append)
 
     def tearDown(self):
         self.bridge.shutdown()
+        self.env.stop()
 
     def test_full_flow(self):
         c = Collector()
@@ -115,7 +120,9 @@ class SimulatedExtensionTests(unittest.TestCase):
         import struct as st
         data = text.encode()
         mask = os.urandom(4)
-        s.sendall(st.pack("!BB", 0x81, 0x80 | len(data)) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+        head = (st.pack("!BB", 0x81, 0x80 | len(data)) if len(data) < 126
+                else st.pack("!BBH", 0x81, 0x80 | 126, len(data)))
+        s.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
 
     @staticmethod
     def _ws_recv(s) -> str:
@@ -129,21 +136,83 @@ class SimulatedExtensionTests(unittest.TestCase):
             data += s.recv(n - len(data))
         return data.decode()
 
+    def _ws_pair(self, secret=None):
+        """模擬擴充功能連線並用配對碼完成互相確認身分。"""
+        s, head = self._ws_connect("chrome-extension://abcdefghijklmnop")
+        self.assertIn("101", head.split("\r\n")[0])
+        challenge = json.loads(self._ws_recv(s))
+        self.assertEqual(challenge["type"], "challenge")
+        secret = secret or ext_bridge.pair_secret()
+        self._ws_send(s, json.dumps({"type": "hello", "version": "test", "nonce": "n2",
+                                     "proof": ext_bridge.sign(secret, "ext|" + challenge["nonce"])}))
+        welcome = json.loads(self._ws_recv(s))
+        self.assertEqual(welcome["type"], "welcome")
+        self.assertEqual(welcome["proof"], ext_bridge.sign(secret, "app|n2"))  # 程式也證明自己知道配對碼
+        self.assertTrue(self.bridge.wait_connected(3))
+        return s
+
+    def test_websocket_rejects_unpaired(self):
+        """沒有配對碼（舊版）或配對碼不對的連線：不當成自己的擴充功能，也不送工作過去。"""
+        for hello, problem in (({"type": "hello", "version": "1.21.0"}, ext_bridge.UNPAIRED),
+                               ({"type": "hello", "version": "x", "nonce": "n", "proof": "0" * 64},
+                                ext_bridge.PAIR_MISMATCH)):
+            s, head = self._ws_connect("chrome-extension://abcdefghijklmnop")
+            self.assertIn("101", head.split("\r\n")[0])
+            json.loads(self._ws_recv(s))
+            self._ws_send(s, json.dumps(hello))
+            self.assertEqual(s.recv(10), b"")  # 程式關閉連線
+            s.close()
+            self.assertFalse(self.bridge.connected())
+            self.assertEqual(self.bridge.pair_problem, problem)
+        # 沒有收到擴充功能回應時，錯誤訊息說明配對問題
+        old = ext_bridge.HELLO_TIMEOUT
+        ext_bridge.HELLO_TIMEOUT = 0.5
+        try:
+            c = Collector()
+            self.bridge.start(SITES[:1], "chrome", c.on_result, c.on_done)
+            self.assertTrue(c.done.wait(5))
+            self.assertIn("配對碼", c.results["claude"].errors[0])
+        finally:
+            ext_bridge.HELLO_TIMEOUT = old
+
+    def test_trigger_page_job_is_signed(self):
+        c = Collector()
+        url = self.bridge.start(SITES[:1], "chrome", c.on_result, c.on_done)
+        page = urllib.request.urlopen(url, timeout=5).read().decode()
+        job = json.loads(re.search(r'id="aiqm-job">(.*?)</script>', page).group(1))
+        self.assertEqual(job["sig"], ext_bridge.sign(ext_bridge.pair_secret(), f"job|{job['token']}|{job['base']}"))
+
+    def test_pair_secret_and_file(self):
+        a = ext_bridge.pair_secret()
+        self.assertEqual(len(a), 64)
+        self.assertEqual(ext_bridge.pair_secret(), a)  # 第二次讀到同一組
+        with tempfile.TemporaryDirectory() as d:
+            ext_bridge.write_pair(Path(d))
+            self.assertEqual(json.loads((Path(d) / "pair.json").read_text())["secret"], a)
+
+    def test_url_allowed(self):
+        self.assertTrue(ext_bridge.url_allowed("https://claude.ai/settings/usage"))
+        self.assertTrue(ext_bridge.url_allowed("https://app.klingai.com/x"))
+        self.assertFalse(ext_bridge.url_allowed("https://evil.example/claude.ai"))
+        self.assertFalse(ext_bridge.url_allowed("http://claude.ai/"))
+        self.assertFalse(ext_bridge.url_allowed("https://claude.ai.evil.example/"))
+        self.assertIn("claude.ai", ext_bridge.allowed_hosts())
+        self.assertNotIn("127.0.0.1", ext_bridge.allowed_hosts())
+
     def test_websocket_route(self):
         """擴充功能有常駐連線時：工作直接從 WebSocket 送過去，不開觸發分頁。"""
         s, head = self._ws_connect("http://evil.example")
         self.assertIn("403", head.split("\r\n")[0])  # 網頁不能連
         s.close()
-        s, head = self._ws_connect("chrome-extension://abcdefghijklmnop")
-        self.assertIn("101", head.split("\r\n")[0])
-        self._ws_send(s, json.dumps({"type": "hello", "version": "test"}))
-        self.assertTrue(self.bridge.wait_connected(3))
+        s = self._ws_pair()
         c = Collector()
         self.bridge.start(SITES[:1], "chrome", c.on_result, c.on_done)
         msg = json.loads(self._ws_recv(s))
         self.assertEqual(msg["type"], "job")
         job = msg["job"]
         self.assertEqual(job["base"], self.bridge.base)
+        secret = ext_bridge.pair_secret()
+        self.assertEqual(job["sig"], ext_bridge.sign(secret, f"job|{job['token']}|{job['base']}"))
         self.assertEqual(post(job["base"] + "/aiqm/hello", {"token": job["token"], "version": "x"}), 200)
         self.assertEqual(post(job["base"] + "/aiqm/ping", {"token": job["token"]}), 200)
         post(job["base"] + "/aiqm/result", {"token": job["token"], "key": "claude", "url": "x",
@@ -170,7 +239,7 @@ class SimulatedExtensionTests(unittest.TestCase):
             self.assertIn(f"sites/{key}.js", imported)
 
     def test_prepare_extension_copies_subfolders(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"APPDATA": tmp}):
             old = os.environ.get("LOCALAPPDATA")
             os.environ["LOCALAPPDATA"] = tmp
             try:
@@ -182,6 +251,8 @@ class SimulatedExtensionTests(unittest.TestCase):
                     os.environ["LOCALAPPDATA"] = old
             self.assertTrue((dst / "sites" / "claude.js").exists())
             self.assertTrue((dst / "lib" / "page.js").exists())
+            pair = json.loads((dst / "pair.json").read_text(encoding="utf-8"))
+            self.assertEqual(pair["secret"], ext_bridge.pair_secret())
 
 
 @unittest.skipUnless(os.environ.get("TEST_CHROMIUM_PATH"), "未設定 TEST_CHROMIUM_PATH")
@@ -200,7 +271,7 @@ class RealExtensionTests(unittest.TestCase):
                  ("notebook", "Gemini Notebook", site + "/notebook"),
                  ("higgsfield", "Higgsfield 點數", site + "/higgs"),
                  ("antigravity", "Antigravity", site + "/ag")]
-        ext = str(ext_bridge.bundled_extension_dir())
+        ext = paired_extension_dir()
         c = Collector()
         opened = []
         # 先開好固定埠的伺服器：擴充功能一啟動就會連上，讀取時走常駐連線（不開觸發分頁）
@@ -273,7 +344,7 @@ class RealExtensionTests(unittest.TestCase):
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         sites = [("notebook", "Gemini Notebook", f"http://127.0.0.1:{srv.server_port}/nbrpc"),
                  ("flow", "Google Flow 點數", f"http://127.0.0.1:{srv.server_port}/flowrpc")]
-        ext = str(ext_bridge.bundled_extension_dir())
+        ext = paired_extension_dir()
         c = Collector()
         with sync_playwright() as p:
             ctx = p.chromium.launch_persistent_context(
@@ -320,7 +391,7 @@ class RealExtensionTests(unittest.TestCase):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), SiteHandler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{srv.server_port}"
-        ext = str(ext_bridge.bundled_extension_dir())
+        ext = paired_extension_dir()
         times: dict = {}
         with sync_playwright() as p:
             ctx = p.chromium.launch_persistent_context(
@@ -354,6 +425,69 @@ class RealExtensionTests(unittest.TestCase):
         got = {m.label: m.value for m in times["/manus-home-tick"][1].metrics}
         self.assertEqual(got.get("剩餘積分"), "1,247 點", got)
 
+    def test_safety_checks_in_extension(self):
+        """擴充功能裡的檢查：沒簽章／簽章不對的工作被拒絕；不在清單裡的網址不開；真實點擊前座標上若是升級按鈕就不點。"""
+        from http.server import BaseHTTPRequestHandler
+
+        from playwright.sync_api import sync_playwright
+
+        page_html = ('<html><body style="margin:0">'
+                     '<button style="position:absolute;left:10px;top:10px;width:120px;height:40px">Upgrade plan</button>'
+                     '<div style="position:absolute;left:10px;top:100px;width:120px;height:40px">'
+                     '<button aria-label="Settings" style="width:100%;height:100%"><span>⚙</span></button></div>'
+                     '</body></html>').encode()
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(page_html)))
+                self.end_headers()
+                self.wfile.write(page_html)
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_port}"
+        ext = paired_extension_dir()
+        secret = ext_bridge.pair_secret()
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                tempfile.mkdtemp(), executable_path=os.environ["TEST_CHROMIUM_PATH"], headless=False,
+                args=[f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
+            try:
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                if not ctx.service_workers:
+                    ctx.wait_for_event("serviceworker", timeout=15_000)
+                sw = ctx.service_workers[0]
+                page.goto(base + "/trap")
+                good = {"base": "http://127.0.0.1:1", "token": "t", "sites": [],
+                        "sig": ext_bridge.sign(secret, "job|t|http://127.0.0.1:1")}
+                got = sw.evaluate("""async (good) => {
+                    const [tab] = await chrome.tabs.query({ url: "http://127.0.0.1/*" });
+                    return {
+                      good: await jobProblem(good),
+                      nosig: await jobProblem({ ...good, sig: undefined }),
+                      badsig: await jobProblem({ ...good, sig: "0".repeat(64) }),
+                      okUrl: urlAllowed("https://claude.ai/settings/usage"),
+                      badUrl: urlAllowed("https://evil.example/"),
+                      upgrade: await pointProblem(tab.id, 60, 30),
+                      settings: await pointProblem(tab.id, 60, 120),
+                    };
+                }""", good)
+            finally:
+                ctx.close()
+                srv.shutdown()
+        self.assertEqual(got["good"], "")
+        self.assertIn("配對碼不符", got["nosig"])
+        self.assertIn("配對碼不符", got["badsig"])
+        self.assertTrue(got["okUrl"])
+        self.assertFalse(got["badUrl"])
+        self.assertIn("安全限制", got["upgrade"])
+        self.assertEqual(got["settings"], "")
+
     def test_hot_patched_rules_and_safety(self):
         """程式送來的規則（熱修補）會被使用；但規則叫擴充功能去點「升級」時，安全限制會擋下來。"""
         from unittest import mock
@@ -369,7 +503,7 @@ class RealExtensionTests(unittest.TestCase):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), SiteHandler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{srv.server_port}"
-        ext = str(ext_bridge.bundled_extension_dir())
+        ext = paired_extension_dir()
         with sync_playwright() as p, mock.patch.object(site_rules, "for_extension", return_value=rules):
             ctx = p.chromium.launch_persistent_context(
                 tempfile.mkdtemp(), executable_path=os.environ["TEST_CHROMIUM_PATH"], headless=False,
@@ -404,7 +538,7 @@ class RealExtensionTests(unittest.TestCase):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), SiteHandler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         sites = [("claude", "Claude 訂閱", f"http://127.0.0.1:{srv.server_port}/claude-slow")]
-        ext = str(ext_bridge.bundled_extension_dir())
+        ext = paired_extension_dir()
         c = Collector()
         with sync_playwright() as p:
             ctx = p.chromium.launch_persistent_context(
@@ -442,7 +576,7 @@ class RealExtensionTests(unittest.TestCase):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), SiteHandler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         sites = [("chatgpt", "ChatGPT", f"http://127.0.0.1:{srv.server_port}/chatgpt-usage")]
-        ext = str(ext_bridge.bundled_extension_dir())
+        ext = paired_extension_dir()
         c = Collector()
         with sync_playwright() as p:
             ctx = p.chromium.launch_persistent_context(

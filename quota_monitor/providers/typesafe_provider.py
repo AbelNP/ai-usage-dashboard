@@ -10,7 +10,7 @@ import re
 
 import requests
 
-from .base import Metric, ProviderResult
+from .base import Metric, ProviderResult, bad_key
 
 NAME = "TypeSafe (Jev)"
 BASE = "https://api.typesafe.ai"
@@ -55,6 +55,9 @@ def fetch(settings: dict, secrets: dict) -> ProviderResult:
     api_key = (secrets.get("api_key") or "").strip()
     if not api_key:
         res.notes.append("尚未設定金鑰：請在「設定」填入 TypeSafe API 金鑰。")
+        return res
+    if bad_key(api_key):
+        res.errors.append(bad_key(api_key))
         return res
 
     def models_section() -> None:

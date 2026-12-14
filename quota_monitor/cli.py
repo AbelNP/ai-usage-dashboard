@@ -25,7 +25,8 @@ from .pipeline import enabled_sites, finish_web_result, site_tuple, web_mode
 from .providers import PROVIDERS
 from .providers.base import ProviderResult, describe_error
 
-EXIT_OK, EXIT_ERROR, EXIT_USAGE = 0, 1, 2
+# 結束碼：0＝全部讀到；1＝錯誤或全部讀不到；2＝指令用法錯誤；3＝部分網站讀不到（其他照常輸出）
+EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_PARTIAL = 0, 1, 2, 3
 API_NAMES = {"deepseek": "DeepSeek", "typesafe": "TypeSafe (Jev)", "poe": "Poe"}
 
 
@@ -163,6 +164,11 @@ def read_live(keys: list[str], settings: dict, timeout: float = 240.0, connect_w
         # 視窗版占用了固定埠、擴充功能也連在視窗版上：不用等擴充功能連過來，直接用隨機埠＋觸發分頁
         log("視窗版正在執行：改用觸發分頁通知擴充功能（Chrome 會短暫出現一個分頁）。")
         ports = ()
+    if ext_bridge.installed_extension_dir().exists():
+        try:  # 和視窗版一樣：把新版擴充功能檔案和配對碼更新過去
+            ext_bridge.prepare_extension()
+        except OSError:
+            pass
     bridge = ext_bridge.Bridge(opener=opener, ports=ports)
     try:
         bridge.listen()
@@ -224,23 +230,44 @@ def cmd_status(args, settings, out) -> int:
     return EXIT_OK
 
 
-def _need_consent(settings, err) -> bool:
-    if settings["web"].get("consent"):
-        return True
-    print("還沒同意網頁額度的使用說明：請先打開 AI Usage Dashboard 按一次「讀取」並同意，之後才能用 aiud read。",
-          file=err)
-    return False
+def _can_read_live(settings, err) -> bool:
+    """aiud read、recommend --live 開始讀之前的檢查：要先在視窗版同意使用說明，而且要用「平常的 Chrome＋擴充功能」。"""
+    if not settings["web"].get("consent"):
+        print("還沒同意網頁額度的使用說明：請先打開 AI Usage Dashboard 按一次「讀取」並同意，之後才能用 aiud read。",
+              file=err)
+        return False
+    if web_mode(settings) != "extension":
+        # 專用瀏覽器設定檔模式：使用者想把帳號和平常的 Chrome 分開，CLI 不能改用平常的 Chrome 去讀
+        print("CLI 只支援「平常的 Chrome＋擴充功能」模式（設定 → 網頁讀取）。", file=err)
+        return False
+    return True
+
+
+def failed_keys(results: dict[str, Optional[ProviderResult]], keys: list[str]) -> list[str]:
+    """這次沒有讀到新資料的網站：沒有結果、讀取失敗、或只能顯示上次的快取。"""
+    out = []
+    for k in keys:
+        r = results.get(k)
+        cached_copy = bool(r is not None and isinstance(r.raw, dict)
+                           and (r.raw.get("provenance") or {}).get("cached"))
+        if r is None or r.status != "ok" or cached_copy:
+            out.append(k)
+    return out
+
+
+def live_exit(keys: list[str], failed: list[str], problem: str, got_any: bool) -> int:
+    if (problem and not got_any) or (keys and len(failed) == len(keys)):
+        return EXIT_ERROR
+    return EXIT_PARTIAL if failed else EXIT_OK
 
 
 def cmd_read(args, settings, out, err) -> int:
     keys = pick_sites(args.sites, settings)
-    if not _need_consent(settings, err):
-        return EXIT_ERROR
-    if web_mode(settings) != "extension":
-        print("CLI 只支援「平常的 Chrome＋擴充功能」模式（設定 → 網頁讀取）。", file=err)
+    if not _can_read_live(settings, err):
         return EXIT_ERROR
     log = (lambda s: print(s, file=err)) if not args.quiet else (lambda s: None)
     results, problem = read_live(keys, settings, timeout=args.timeout, log=log)
+    failed = failed_keys(results, keys)
     now = datetime.now().astimezone()
     data = []
     for k in keys:
@@ -256,8 +283,11 @@ def cmd_read(args, settings, out, err) -> int:
             print_result(d, out)
         if problem:
             print(f"⚠ {problem}", file=out)
-    emit({"sites": data, "problem": problem}, args.json, show, out)
-    return EXIT_ERROR if problem and not results else EXIT_OK
+        if failed:
+            names = "、".join(web_reader.DEFAULT_SITES[k]["name"] for k in failed)
+            print(f"⚠ 這次沒有讀到：{names}", file=out)
+    emit({"sites": data, "problem": problem, "failed": failed}, args.json, show, out)
+    return live_exit(keys, failed, problem, bool(results))
 
 
 def cmd_api(args, settings, out) -> int:
@@ -280,11 +310,15 @@ def cmd_recommend(args, settings, out, err) -> int:
     keys = enabled_sites(settings)
     results = cached(keys)
     problem = ""
+    failed: list[str] = []
+    code = EXIT_OK
     if args.live:
-        if not _need_consent(settings, err):
+        if not _can_read_live(settings, err):
             return EXIT_ERROR
         live, problem = read_live(keys, settings, timeout=args.timeout,
                                   log=(lambda s: print(s, file=err)) if not args.quiet else (lambda s: None))
+        failed = failed_keys(live, keys)
+        code = live_exit(keys, failed, problem, bool(live))
         results.update({k: v for k, v in live.items() if v is not None})
     ranks = ranking.rank_all([(k, web_reader.DEFAULT_SITES[k]["name"], results.get(k)) for k in keys])
     data = [rank_dict(r) for r in ranks]
@@ -308,8 +342,14 @@ def cmd_recommend(args, settings, out, err) -> int:
             print(f"（沒有資料：{'、'.join(missing)}）", file=out)
         if problem:
             print(f"⚠ {problem}", file=out)
-    emit({"ranking": data, "problem": problem}, args.json, show, out)
-    return EXIT_OK
+        if failed:
+            names = "、".join(web_reader.DEFAULT_SITES[k]["name"] for k in failed)
+            print(f"⚠ 這次沒有讀到新資料（建議用的是上次的數字）：{names}", file=out)
+    payload = {"ranking": data, "problem": problem}
+    if args.live:
+        payload["failed"] = failed
+    emit(payload, args.json, show, out)
+    return code
 
 
 def build_parser() -> argparse.ArgumentParser:

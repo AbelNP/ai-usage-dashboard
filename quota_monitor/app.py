@@ -1,6 +1,7 @@
 """AI Usage Dashboard — Windows 桌面 GUI（tkinter）。"""
 from __future__ import annotations
 
+import copy
 import os
 import queue
 import subprocess
@@ -16,7 +17,7 @@ from . import (agy_cli, config, diagnose, ext_bridge, help_text, links, ranking,
                web_cache, web_reader)
 from .sites import CATEGORIES as SITE_CATEGORIES
 from .providers import PROVIDERS
-from .providers.base import Metric, ProviderResult, describe_error
+from .providers.base import Metric, ProviderResult, bad_key, describe_error
 
 BRAND = {
     "deepseek": ("DeepSeek", "#4D6BFE"),
@@ -442,14 +443,40 @@ class ExtensionDialog(tk.Toplevel):
         path.configure(state="readonly")
         path.pack(fill="x", pady=(8, 0))
         ttk.Label(f, wraplength=620, justify="left", foreground="#5F6368", text=(
-            "說明：擴充功能只能讀取 claude.ai、chatgpt.com、grok.com、account.microsoft.com、"
-            "www.perplexity.ai、higgsfield.ai、gemini.google.com 這幾個網站，只和本機（127.0.0.1）上的本程式通訊，"
-            "並且只在你按「讀取」時動作。瀏覽器啟動時若提示「停用開發人員模式擴充功能」，"
-            "選擇保留即可。程式更新後，請到擴充功能頁按一次「重新載入」。" + err)).pack(
-            anchor="w", pady=(10, 0))
+            "瀏覽器啟動時若提示「停用開發人員模式擴充功能」，選擇保留即可。"
+            "程式更新後，請到擴充功能頁按一次 ⟳「重新載入」。" + err)).pack(anchor="w", pady=(10, 0))
+        ttk.Label(f, text="擴充功能會做什麼（權限說明）", font=(font, 10, "bold")).pack(anchor="w", pady=(10, 2))
+        box = ttk.Frame(f)
+        box.pack(fill="x")
+        info = tk.Text(box, height=9, width=80, wrap="word", relief="solid", borderwidth=1,
+                       font=(font, 9), foreground="#3C4043", background="#F8F9FA")
+        bar = ttk.Scrollbar(box, orient="vertical", command=info.yview)
+        info.configure(yscrollcommand=bar.set)
+        info.insert("1.0", self.permission_text())
+        info.configure(state="disabled")
+        bar.pack(side="right", fill="y")
+        info.pack(side="left", fill="x", expand=True)
         bottom = ttk.Frame(f)
         bottom.pack(fill="x", pady=(14, 0))
         ttk.Button(bottom, text="關閉", command=self.destroy).pack(side="right")
+
+    @staticmethod
+    def permission_text() -> str:
+        try:
+            hosts = ext_bridge.allowed_hosts()
+        except (OSError, ValueError):
+            hosts = []
+        return (
+            f"• 可以讀取的網站（共 {len(hosts)} 個網址，加上本機 127.0.0.1）：" + "、".join(hosts) + "。\n"
+            "• 只在你按「讀取」（或執行 aiud read）時，於背景分頁打開你勾選的用量頁面，讀畫面上的文字，"
+            "或在那個分頁裡呼叫網站自己的用量 API；讀完就關掉分頁。資料只送到本機的本程式，不送到其他地方。\n"
+            "• Antigravity、即夢、Dreamina、可靈的網頁一載入（包括你自己開的分頁），會放一小段程式（capture.js），"
+            "只把網頁自己收到的用量／積分 API 回應複製一份留在那個分頁的記憶體裡；不改請求、不讀 cookie、不存檔、不外傳。\n"
+            "• 「偵錯」權限只在選單按鈕不理會程式點擊時，用來送一次真正的滑鼠點擊，Chrome 上方會短暫出現提示列。\n"
+            "• 購買、升級、訂閱、付款、領取、兌換、登出、刪除、取消這類按鈕一律不點（寫死在程式裡）。\n"
+            "• 不讀 cookie、密碼、付款資料、瀏覽紀錄。程式和擴充功能用本機配對碼互相確認身分，"
+            "其他程式或擴充功能不能冒充。"
+        )
 
     def _copy(self, text: str) -> None:
         self.clipboard_clear()
@@ -703,17 +730,24 @@ class SettingsDialog(tk.Toplevel):
             e.configure(show="" if self.show_var.get() else "•")
 
     def _save(self) -> None:
+        # 先在副本上檢查、套用所有欄位；全部沒問題才寫入金鑰和設定檔。
+        # （以前是先寫金鑰再檢查其他欄位：顯示「無法儲存」時，金鑰其實已經被改掉或刪掉了。）
+        new = copy.deepcopy(self.settings)
+        secrets_to_write: list[tuple[str, str, str]] = []
         try:
             for key, v in self.vars.items():
-                ps = self.settings["providers"][key]
+                ps = new["providers"][key]
                 ps["enabled"] = bool(v["enabled"].get())
                 for field, _label, secret in self.FIELDS[key]:
                     value = v[field].get().strip()
                     if secret:
-                        config.set_secret(key, field, value)
+                        if bad_key(value):
+                            raise ValueError(f"{BRAND[key][0]} 的金鑰裡有空白或換行（可能複製時多貼了），請重新貼上。")
+                        if value != config.get_secret(key, field, include_env=False):
+                            secrets_to_write.append((key, field, value))
                     else:
                         ps[field] = value
-            web = self.settings["web"]
+            web = new["web"]
             t = self.grok_time.get().strip()
             if t:
                 parts = t.replace("：", ":").split(":")
@@ -742,20 +776,32 @@ class SettingsDialog(tk.Toplevel):
                 raise ValueError("Google Flow 點數請填整數，例如每天 50、每月 1000")
             web.setdefault("credit_daily", {})["flow"] = int(fd) if fd else 0
             web.setdefault("credit_totals", {})["flow"] = int(ft) if ft else 0
-            self.settings["check_updates"] = bool(self.check_updates_var.get())
+            new["check_updates"] = bool(self.check_updates_var.get())
             web["mode"] = self.MODES[self.web_mode.get()]
             web["browser"] = self.BROWSERS[self.web_browser.get()]
             web["headless"] = bool(self.web_headless.get())
             for key, (en, url, plan) in self.web_vars.items():
                 u = url.get().strip()
+                if u and web["mode"] == "extension" and not ext_bridge.url_allowed(u):
+                    raise ValueError(f"{web_reader.DEFAULT_SITES[key]['name']} 的網址不在擴充功能可以讀取的網站裡：{u}\n"
+                                     "請改回該網站的網址（https://…），或清空改用預設網址。")
                 # 和預設網址一樣就存空白：之後預設網址更新時會自動跟著換
                 web["sites"][key] = {"enabled": bool(en.get()),
                                      "url": "" if u == web_reader.DEFAULT_SITES[key]["url"] else u,
                                      "plan": plan.get().strip()}
-            config.save_settings(self.settings)
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror("無法儲存", describe_error(exc), parent=self)
             return
+        try:
+            for key, field, value in secrets_to_write:
+                config.set_secret(key, field, value)
+            config.save_settings(new)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("無法儲存", describe_error(exc), parent=self)
+            return
+        # 主視窗和設定視窗共用同一個設定物件：儲存成功後才換成新內容
+        self.settings.clear()
+        self.settings.update(new)
         self.destroy()
         self.on_save()
 
@@ -925,85 +971,114 @@ class App(tk.Tk):
         self.results.put(("api", key, res))
 
     def _poll(self) -> None:
+        # 一則結果處理出錯，不能讓整個輪詢停掉（不然之後的卡片都會一直停在「讀取中」）
         try:
-            while True:
-                kind, key, res = self.results.get_nowait()
-                if kind == "api":
-                    with self.lock:
-                        self.pending.discard(key)
-                    self.cards[key].show_result(res)
-                elif kind == "web":
-                    # 先用網站專屬解析，再套用設定（每週重設、每月點數…）：反過來的話，設定的換算會被解析結果蓋掉
-                    parsed = web_reader.apply_site_parser(res, key)
-                    wr = self.settings["web"].get("weekly_reset", {}).get(key)
-                    if wr and wr.get("time"):
-                        try:
-                            web_reader.apply_weekly_reset(res, int(wr.get("weekday", 0)), wr["time"])
-                        except (ValueError, TypeError):
-                            pass  # 設定格式不對就照網頁原樣顯示
-                    total = self.settings["web"].get("credit_totals", {}).get(key)
-                    if total:
-                        try:
-                            daily = self.settings["web"].get("credit_daily", {}).get(key) or 0
-                            web_reader.apply_credit_total(res, float(total), float(daily))
-                        except (ValueError, TypeError):
-                            pass
-                    mr = self.settings["web"].get("monthly_reset", {}).get(key)
-                    if mr and mr.get("day") and mr.get("time"):
-                        try:
-                            web_reader.apply_monthly_reset(res, int(mr["day"]), mr["time"])
-                        except (ValueError, TypeError):
-                            pass
-                    if key == "antigravity" and self.agy_fail_reason and not res.raw.get("source"):
-                        res.notes.insert(0, f"agy 指令讀取失敗（{self.agy_fail_reason}），改用瀏覽器讀取。")
-                        self.agy_fail_reason = ""
-                    plan = self.settings["web"]["sites"].get(key, {}).get("plan", "")
-                    web_reader.apply_plan(res, key, plan)
-                    web_reader.apply_offers(res, key)
-                    web_reader.apply_free_resets(res)
-                    res.raw["provenance"] = web_cache.describe(res, key, self._web_mode(), parsed)
-                    # 卡片下方已經寫出來源和可靠度：不再重複「從頁面文字自動擷取」
-                    res.notes = [n for n in res.notes if "從頁面文字自動擷取" not in n]
-                    diag = diagnose.diagnose(res, key, site_rules.load(), self._web_mode())
-                    if diag:
-                        res.raw["diagnosis"] = diag
-                        # 診斷已經說明原因：拿掉籠統的「找不到額度相關的文字…」
-                        res.notes = [n for n in res.notes if "找不到額度相關的文字" not in n]
-                    if web_cache.is_good(res):
-                        web_cache.save(key, res)
-                    elif res.errors or not res.metrics:
-                        # 這次讀不到：改顯示上次成功的數字，明確標成 Stale
-                        reason = (res.errors or res.notes or ["讀不到用量"])[0]
-                        stale = web_cache.cached_result(key, why=f"這次讀取失敗（{reason[:60]}）。")
-                        if stale is not None:
-                            stale.errors = list(res.errors)
-                            stale.raw["last_attempt"] = res.raw
-                            if diag:
-                                stale.raw["diagnosis"] = diag
-                            res = stale
-                    self.web_cards[key].show_result(res)
-                    self._update_ranking_hint()
-                    self._update_deadline_bar()
-                elif kind == "web_done":
-                    self.web_busy = False
-                    if res:
-                        messagebox.showerror("網頁讀取", res, parent=self)
-                    if self.agy_retry:
-                        self.agy_retry = False
-                        self.read_web(["antigravity"], use_cli=False)
-                elif kind == "update":
-                    self._update_checked(bool(key), res)
-                elif kind == "agy_fail":
-                    # agy 指令讀不到：改用原本的瀏覽器讀取（正在讀其他網站就等讀完再補）
-                    self.agy_fail_reason = res
-                    if self.web_busy:
-                        self.agy_retry = True
-                    else:
-                        self.read_web(["antigravity"], use_cli=False)
-                self._update_statusbar()
-        except queue.Empty:
+            for _ in range(200):
+                try:
+                    item = self.results.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    self._handle_result(*item)
+                except Exception as exc:  # noqa: BLE001
+                    self._result_failed(item, exc)
+        finally:
+            self.after(150, self._poll)
+
+    def _result_failed(self, item, exc: Exception) -> None:
+        kind, key, _res = item
+        msg = f"處理讀取結果時發生錯誤：{describe_error(exc)}（請按「讀取」再試一次；一直發生請回報）"
+        try:
+            if kind == "api":
+                with self.lock:
+                    self.pending.discard(key)
+                if key in self.cards:
+                    self.cards[key].show_result(ProviderResult(BRAND[key][0], errors=[msg]))
+            elif kind == "web" and key in self.web_cards:
+                name = web_reader.DEFAULT_SITES.get(key, {}).get("name", key)
+                self.web_cards[key].show_result(ProviderResult(name, errors=[msg]))
+            elif kind == "web_done":
+                self.web_busy = False
+            self._update_statusbar()
+        except Exception:  # noqa: BLE001 - 連顯示錯誤都失敗：至少不要讓輪詢停掉
             pass
-        self.after(150, self._poll)
+
+    def _handle_result(self, kind: str, key, res) -> None:
+        if kind == "api":
+            with self.lock:
+                self.pending.discard(key)
+            self.cards[key].show_result(res)
+        elif kind == "web":
+            # 先用網站專屬解析，再套用設定（每週重設、每月點數…）：反過來的話，設定的換算會被解析結果蓋掉
+            parsed = web_reader.apply_site_parser(res, key)
+            wr = self.settings["web"].get("weekly_reset", {}).get(key)
+            if wr and wr.get("time"):
+                try:
+                    web_reader.apply_weekly_reset(res, int(wr.get("weekday", 0)), wr["time"])
+                except (ValueError, TypeError):
+                    pass  # 設定格式不對就照網頁原樣顯示
+            total = self.settings["web"].get("credit_totals", {}).get(key)
+            if total:
+                try:
+                    daily = self.settings["web"].get("credit_daily", {}).get(key) or 0
+                    web_reader.apply_credit_total(res, float(total), float(daily))
+                except (ValueError, TypeError):
+                    pass
+            mr = self.settings["web"].get("monthly_reset", {}).get(key)
+            if mr and mr.get("day") and mr.get("time"):
+                try:
+                    web_reader.apply_monthly_reset(res, int(mr["day"]), mr["time"])
+                except (ValueError, TypeError):
+                    pass
+            if key == "antigravity" and self.agy_fail_reason and not res.raw.get("source"):
+                res.notes.insert(0, f"agy 指令讀取失敗（{self.agy_fail_reason}），改用瀏覽器讀取。")
+                self.agy_fail_reason = ""
+            plan = self.settings["web"]["sites"].get(key, {}).get("plan", "")
+            web_reader.apply_plan(res, key, plan)
+            web_reader.apply_offers(res, key)
+            web_reader.apply_free_resets(res)
+            res.raw["provenance"] = web_cache.describe(res, key, self._web_mode(), parsed)
+            # 卡片下方已經寫出來源和可靠度：不再重複「從頁面文字自動擷取」
+            res.notes = [n for n in res.notes if "從頁面文字自動擷取" not in n]
+            diag = diagnose.diagnose(res, key, site_rules.load(), self._web_mode())
+            if diag:
+                res.raw["diagnosis"] = diag
+                # 診斷已經說明原因：拿掉籠統的「找不到額度相關的文字…」
+                res.notes = [n for n in res.notes if "找不到額度相關的文字" not in n]
+            if web_cache.is_good(res):
+                problem = web_cache.save(key, res)
+                if problem:
+                    res.notes.append(problem + "（這次的數字照常顯示，但下次讀不到時沒有備用資料）")
+            elif res.errors or not res.metrics:
+                # 這次讀不到：改顯示上次成功的數字，明確標成 Stale
+                reason = (res.errors or res.notes or ["讀不到用量"])[0]
+                stale = web_cache.cached_result(key, why=f"這次讀取失敗（{reason[:60]}）。")
+                if stale is not None:
+                    stale.errors = list(res.errors)
+                    stale.raw["last_attempt"] = res.raw
+                    if diag:
+                        stale.raw["diagnosis"] = diag
+                    res = stale
+            self.web_cards[key].show_result(res)
+            self._update_ranking_hint()
+            self._update_deadline_bar()
+        elif kind == "web_done":
+            self.web_busy = False
+            if res:
+                messagebox.showerror("網頁讀取", res, parent=self)
+            if self.agy_retry:
+                self.agy_retry = False
+                self.read_web(["antigravity"], use_cli=False)
+        elif kind == "update":
+            self._update_checked(bool(key), res)
+        elif kind == "agy_fail":
+            # agy 指令讀不到：改用原本的瀏覽器讀取（正在讀其他網站就等讀完再補）
+            self.agy_fail_reason = res
+            if self.web_busy:
+                self.agy_retry = True
+            else:
+                self.read_web(["antigravity"], use_cli=False)
+        self._update_statusbar()
 
     # ---- 網頁額度
     def _build_web_tab(self) -> ttk.Frame:

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
-from .base import Metric, ProviderResult
+from .base import Metric, ProviderResult, bad_key
 
 NAME = "Poe"
 BASE = "https://api.poe.com"
@@ -49,6 +49,9 @@ def fetch(settings: dict, secrets: dict) -> ProviderResult:
     api_key = (secrets.get("api_key") or "").strip()
     if not api_key:
         res.notes.append("尚未設定金鑰：請在「設定」填入 Poe API 金鑰（poe.com/api/keys 建立）。")
+        return res
+    if bad_key(api_key):
+        res.errors.append(bad_key(api_key))
         return res
     headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json", "User-Agent": "AIUsageDashboard"}
 

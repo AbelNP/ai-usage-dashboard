@@ -31,6 +31,10 @@ def run(args: list[str]) -> None:
 
 def main(argv: list[str]) -> int:
     os.chdir(ROOT)
+    # 本機的配對碼（跑測試時會寫進擴充功能資料夾）不能打包進 exe：每台電腦要自己產生
+    pair = ROOT / EXT / "pair.json"
+    if pair.exists():
+        pair.unlink()
     run(COMMON + ["--windowed", "--name", "AIUsageDashboard", "run_app.py"])
     if "--cli" in argv and (ROOT / "run_cli.py").exists():
         run(COMMON + ["--console", "--name", "aiud", "run_cli.py"])

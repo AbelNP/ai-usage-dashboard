@@ -83,29 +83,43 @@ AI sites (signed-in tabs) ──► Chrome extension ──► local Python app 
 **What it does not read**
 
 - Cookies: the extension has no `cookies` permission and never reads `document.cookie`.
-- Passwords, payment details, browsing history, bookmarks, or any tab it did not open itself.
+- Passwords, payment details, browsing history or bookmarks.
+- Tabs you opened yourself, with one exception: on **Antigravity, Jimeng, Dreamina and Kling** pages, a small script (`capture.js`) is added when the page loads, including tabs you open yourself. It wraps the page's `fetch`/`XMLHttpRequest` and keeps a copy of only the responses whose URL names the usage or credit API (`GetUserQuotaSummary`, `GetUserAccountSettings`, `user_credit`, `account/point`), in that tab's memory. It does not change requests, read cookies or tokens, save anything to disk, or send anything anywhere; the extension reads that copy only when it opens the page itself for a read.
 - To call ChatGPT's, Notebook's and Flow's own usage API, the extension runs a small function inside that site's tab, and the site's sign-in token is used **inside that tab only**, the same way the page itself uses it. The token is never returned to the extension, sent to the app, or saved.
 
 **Where the data goes**
 
-- Only to the app on your own PC at `127.0.0.1` (ports 47821–47823). Each read uses a new random token, and the app accepts WebSocket connections only from browser extensions.
+- Only to the app on your own PC at `127.0.0.1` (ports 47821–47823). Each read uses a new random token.
+- The app and the extension check each other with a pairing key. The app creates a random key the first time (`%APPDATA%\AIQuotaMonitor\ext_pair.json`) and writes it into the extension folder as `pair.json`; web pages and other extensions cannot read that file. The extension runs a job only if it carries a signature made with that key, and the WebSocket connection starts only after both sides answer each other's challenge. Another extension, or another program that takes over the port, cannot send the extension work or pretend to be the extension.
+- The extension opens only URLs on the sites listed in `manifest.json`, even if it is asked to open something else.
 - Usage pages can show your name, email or recent conversation titles in the sidebar. That text goes only to the local app, where you can see it under **Details**. It is not written to disk: the cache (`%APPDATA%\AIQuotaMonitor\web_cache.json`) keeps only the numbers shown on the cards.
 
 **What it never does**
 
-- Buy, upgrade, subscribe, claim offers, or use a free reset. It never clicks such buttons: a hard-coded block in `lib/page.js` refuses any button whose text or label says buy, upgrade, subscribe, pay, claim, redeem, sign out or delete, and the site rules file cannot change that.
+- Buy, upgrade, subscribe, claim offers, or use a free reset. It never clicks such buttons: a hard-coded block (`NEVER_CLICK` in `lib/common.js`) refuses any button whose text or label says buy, upgrade, subscribe, pay, claim, redeem, sign out, delete or cancel, and the site rules file cannot change that. The block applies to every click and hover, including the account menu. Before a real mouse click (below), the extension checks again what is under that point right now, and does not click if the page has redrawn and a blocked button is there.
 - Change settings. The only clicks are opening menus that show usage: the Gemini Notebook settings gear and its "Usage" item (fallback only), and the account menu on Google Flow and Higgsfield.
 - Run code from the rules file. Site rules (`site_rules.json`) contain only text patterns and on/off switches; both the app and the extension check every pattern before using it. The app downloads rules (`raw.githubusercontent.com`, this repository only) only when you click **Check for updates**.
-- Read anything on its own. Pages are read only when you click **Read** or **Read all**. While the app is open, the extension keeps a local connection to it (and re-checks every 30 seconds), but that only waits for your click.
+- Read anything on its own. Pages are read only when you click **Read** or **Read all**, or run `aiud read` / `aiud recommend --live`. While the app is open, the extension keeps a local connection to it (and re-checks every 30 seconds), but that only waits for your click.
 
 **Why each permission is needed**
 
 | Permission | Used for |
 |---|---|
 | `scripting` | Read the text of the usage tabs it opened, and call the site's own usage API inside that tab. |
-| `debugger` | Only when a Google button ignores script clicks (Gemini Notebook fallback): send one real mouse click to that tab. Chrome shows a "started debugging this browser" bar for a few seconds. |
+| `debugger` | Only when a menu button ignores script clicks (for example the Gemini Notebook settings gear): send one real mouse click to that tab, after re-checking what is under the pointer. Chrome shows a "started debugging this browser" bar for a few seconds. |
 | `alarms` | Re-check the local connection to the app every 30 seconds. |
-| Host permissions | The AI sites listed in `manifest.json`, so it can open and read their usage pages, plus `http://127.0.0.1` to talk to the app. |
+| Host permissions | 33 AI-site addresses (below), so it can open and read their usage pages, plus `http://127.0.0.1` to talk to the app. |
+
+**The sites it can read (34 host permissions in `manifest.json`)**
+
+- Claude `claude.ai` · ChatGPT `chatgpt.com` · Grok `grok.com` · Perplexity `www.perplexity.ai`
+- Gemini `gemini.google.com` · Gemini Notebook `notebook.google.com` · Google Flow `flow.google.com`, `labs.google` · Antigravity `antigravity.google.com`
+- Copilot `account.microsoft.com` · GitHub Copilot `github.com` · Cursor `cursor.com`, `www.cursor.com`
+- Qwen `chat.qwen.ai` · Kimi `kimi.ai`, `www.kimi.ai`, `kimi.com`, `www.kimi.com` · Manus `manus.im`
+- Muse `muse.ai` · Muse Code `dev.meta.ai` · Higgsfield `higgsfield.ai`
+- Jimeng `jimeng.jianying.com` · Dreamina `dreamina.capcut.com`, `commerce-api-sg.capcut.com`, `commerce.us.capcut.com`
+- Kling `kling.ai`, `*.kling.ai`, `klingai.com`, `*.klingai.com`, `klingai.kuaishou.com` · Hailuo `hailuoai.video`, `www.hailuoai.video`
+- The app on this PC: `http://127.0.0.1`
 
 You can review all of this in [`quota_monitor/chrome_extension/`](quota_monitor/chrome_extension/), and remove the extension at any time in `chrome://extensions`.
 

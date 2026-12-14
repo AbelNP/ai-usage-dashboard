@@ -18,7 +18,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from quota_monitor import cli, config, web_cache  # noqa: E402
+from ext_helper import paired_extension_dir  # noqa: E402
+from quota_monitor import cli, web_reader, config, web_cache  # noqa: E402
 from quota_monitor.providers.base import Metric, ProviderResult  # noqa: E402
 
 
@@ -98,6 +99,53 @@ class OfflineTests(TempAppData):
         self.assertEqual(code, 1)
         self.assertIn("同意", err)
 
+    def _consent(self, mode="extension"):
+        settings = config.load_settings()
+        settings["web"]["consent"] = True
+        settings["web"]["mode"] = mode
+        settings["web"]["sites"] = {k: {"enabled": k in ("claude", "chatgpt")} for k in web_reader.DEFAULT_SITES}
+        config.save_settings(settings)
+
+    def test_live_needs_extension_mode(self):
+        """專用瀏覽器設定檔模式：read 和 recommend --live 都不能改用平常的 Chrome 讀。"""
+        self._consent(mode="profile")
+        with mock.patch.object(cli, "read_live") as live:
+            for argv in (("read", "claude"), ("recommend", "--live")):
+                code, _, err = run(*argv)
+                self.assertEqual(code, 1, argv)
+                self.assertIn("擴充功能", err)
+            live.assert_not_called()
+
+    def test_read_exit_codes(self):
+        """全部讀到＝0；部分讀不到＝3；全部讀不到＝1（排程、腳本才察覺得到失敗）。"""
+        self._consent()
+        good = ProviderResult("Claude", metrics=[Metric("每週（已使用）", "5%", 0.05)])
+        bad = ProviderResult("ChatGPT", errors=["尚未登入"])
+        cases = [({"claude": good, "chatgpt": good}, "", 0, []),
+                 ({"claude": good, "chatgpt": bad}, "", 3, ["chatgpt"]),
+                 ({"claude": bad, "chatgpt": bad}, "", 1, ["claude", "chatgpt"]),
+                 ({"claude": good}, "", 3, ["chatgpt"]),
+                 ({}, "沒有收到擴充功能的回應", 1, ["claude", "chatgpt"])]
+        for results, problem, want, failed in cases:
+            with mock.patch.object(cli, "read_live", return_value=(dict(results), problem)):
+                code, out, _ = run("read", "claude", "chatgpt", "--json", "-q")
+                self.assertEqual(code, want, (list(results), problem))
+                self.assertEqual(json.loads(out)["failed"], failed)
+                code, out, _ = run("recommend", "--live", "--json", "-q")
+                self.assertEqual(code, want, ("recommend", list(results), problem))
+                self.assertEqual(json.loads(out)["failed"], failed)
+        # 沒加 --live：只看快取，不讀，結束碼 0
+        code, out, _ = run("recommend", "--json")
+        self.assertEqual(code, 0)
+        self.assertNotIn("failed", json.loads(out))
+
+    def test_cached_copy_counts_as_failed(self):
+        stale = ProviderResult("Claude", metrics=[Metric("每週（已使用）", "5%", 0.05)])
+        stale.raw = {"provenance": {"cached": True}}
+        self.assertEqual(cli.failed_keys({"claude": stale}, ["claude"]), ["claude"])
+        plan_only = ProviderResult("Muse Code", metrics=[Metric("方案", "未訂閱")])
+        self.assertEqual(cli.failed_keys({"muse_code": plan_only}, ["muse_code"]), [])
+
     def test_api_uses_providers_without_secrets_in_output(self):
         fake = ProviderResult("DeepSeek", metrics=[Metric("餘額", "US$12.30")])
         with mock.patch.dict(cli.PROVIDERS, {"deepseek": mock.Mock(fetch=mock.Mock(return_value=fake))}), \
@@ -130,7 +178,7 @@ class RealReadTests(TempAppData):
         settings["web"]["sites"] = {"claude": {"url": base + "/claude-page"},
                                     "muse_code": {"url": base + "/muse_code-page"}}
         config.save_settings(settings)
-        ext = str(ext_bridge.bundled_extension_dir())
+        ext = paired_extension_dir()
         with sync_playwright() as p:
             ctx = p.chromium.launch_persistent_context(
                 tempfile.mkdtemp(), executable_path=os.environ["TEST_CHROMIUM_PATH"], headless=False,

@@ -11,11 +11,18 @@
 
 Chrome 136 起不允許程式控制平常使用的設定檔，所以改由擴充功能在瀏覽器「內部」讀取。
 每次讀取都用新的隨機 token，伺服器只接受帶正確 token 的回報。
+
+配對（互相確認身分）：第一次使用時產生一組隨機配對碼，存在 %APPDATA%\\AIQuotaMonitor\\ext_pair.json，
+並寫進擴充功能資料夾的 pair.json（網頁和其他擴充功能都讀不到這個檔案）。
+  • 常駐連線：本程式先送一個隨機挑戰，擴充功能用配對碼算出 HMAC 回覆；本程式也用配對碼回答擴充功能的挑戰。
+    雙方都對了才開始收送工作。其他擴充功能、或占用這個埠的其他程式，都算不出正確的回覆。
+  • 觸發分頁：工作內容附上用配對碼算的簽章，擴充功能驗證過才會開始讀。
 """
 from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import html
 import json
 import socket
@@ -34,7 +41,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import parse_qs, urlparse
 
-from . import site_rules
+from . import config, site_rules
 from .providers.base import ProviderResult
 from .web_reader import LOGIN_HINT_EXTENSION, result_from_text
 
@@ -46,6 +53,13 @@ JOB_TIMEOUT = 600.0      # 一次讀取最長的時間（秒）
 APP_PORTS = (47821, 47822, 47823)
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_BODY = 4 * 1024 * 1024
+
+PAIR_FILE = "pair.json"
+UNPAIRED = ("擴充功能沒有配對碼（可能是舊版，或不是從本程式指定的資料夾載入）：請到 chrome://extensions，"
+            "在「AI Usage Dashboard 連接器」按 ⟳ 重新載入；還是不行，請在「網頁額度」分頁按「🧩 安裝擴充功能」，"
+            "照步驟重新安裝。")
+PAIR_MISMATCH = ("擴充功能的配對碼和本程式不符：請在「網頁額度」分頁按「🧩 安裝擴充功能」，"
+                 "再到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。")
 
 NO_EXTENSION = ("沒有收到擴充功能的回應。請確認：① 已在平常的瀏覽器安裝並啟用「AI Usage Dashboard 連接器」"
                 "（網頁額度分頁的「🧩 安裝擴充功能」）；② 設定中選的瀏覽器就是裝了擴充功能的那一個；"
@@ -65,13 +79,89 @@ def installed_extension_dir() -> Path:
 
 
 def prepare_extension() -> Path:
-    """把擴充功能複製到固定位置（打包成 exe 時，暫存資料夾每次都不同，不能直接載入）。"""
+    """把擴充功能複製到固定位置（打包成 exe 時，暫存資料夾每次都不同，不能直接載入），並寫入配對碼。"""
     dst = installed_extension_dir()
     dst.mkdir(parents=True, exist_ok=True)
-    # 連子資料夾（lib/、sites/）一起複製
+    # 連子資料夾（lib/、sites/）一起複製；配對碼另外寫，不從程式資料夾複製
     shutil.copytree(bundled_extension_dir(), dst, dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", PAIR_FILE))
+    write_pair(dst)
     return dst
+
+
+# ---------------------------------------------------------------- 配對碼
+
+def _pair_path() -> Path:
+    return config.config_dir() / "ext_pair.json"
+
+
+def pair_secret() -> str:
+    """本機的配對碼（第一次用時產生；視窗版和 aiud 共用同一組）。"""
+    p = _pair_path()
+    for _ in range(2):
+        try:
+            value = json.loads(p.read_text(encoding="utf-8")).get("secret", "")
+            if isinstance(value, str) and len(value) >= 32:
+                return value
+        except (OSError, ValueError, AttributeError):
+            pass
+        value = secrets.token_hex(32)
+        try:
+            with open(p, "x", encoding="utf-8") as f:  # 只在還沒有檔案時建立（視窗版和 aiud 同時啟動也不會各產生一組）
+                json.dump({"secret": value}, f)
+            return value
+        except FileExistsError:
+            continue  # 另一個程式剛建立：重新讀
+        except OSError:
+            break
+    # 檔案壞掉：覆寫成新的一組
+    p.write_text(json.dumps({"secret": value}), encoding="utf-8")
+    return value
+
+
+def write_pair(ext_dir: Path) -> None:
+    """把配對碼寫進擴充功能資料夾（擴充功能讀 pair.json；網頁和其他擴充功能讀不到）。"""
+    target = Path(ext_dir) / PAIR_FILE
+    data = json.dumps({"secret": pair_secret()})
+    try:
+        if target.read_text(encoding="utf-8") == data:
+            return
+    except OSError:
+        pass
+    target.write_text(data, encoding="utf-8")
+
+
+def sign(secret: str, message: str) -> str:
+    return hmac.new(secret.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _host_patterns() -> list[tuple[str, str]]:
+    data = json.loads((bundled_extension_dir() / "manifest.json").read_text(encoding="utf-8"))
+    out = []
+    for pat in data.get("host_permissions", []):
+        scheme, _, rest = pat.partition("://")
+        out.append((scheme, rest.split("/", 1)[0]))
+    return out
+
+
+def url_allowed(url: str) -> bool:
+    """擴充功能能不能讀這個網址（必須在 manifest.json 申請的網站裡）。"""
+    try:
+        u = urlparse(url)
+    except ValueError:
+        return False
+    host = (u.hostname or "").lower()
+    for scheme, pat in _host_patterns():
+        if u.scheme != scheme or not host:
+            continue
+        if host == pat or (pat.startswith("*.") and host.endswith(pat[1:])):
+            return True
+    return False
+
+
+def allowed_hosts() -> list[str]:
+    """擴充功能可以讀的網站（給安裝說明顯示用；不含測試用的本機位址）。"""
+    return [pat for scheme, pat in _host_patterns() if scheme == "https"]
 
 
 def extension_version() -> str:
@@ -211,6 +301,20 @@ class Bridge:
         self.ports = ports
         self.opener = opener  # 測試用：取代「打開瀏覽器」
         self.last_route = ""  # 最近一次讀取怎麼通知擴充功能：「常駐連線」或「觸發分頁」
+        self.pair_problem = ""  # 擴充功能連線時配對失敗的原因（沒收到擴充功能回應時顯示）
+        self._secret = ""
+
+    @property
+    def secret(self) -> str:
+        if not self._secret:
+            self._secret = pair_secret()
+        return self._secret
+
+    def job_payload(self, job: "Job") -> dict:
+        return {"token": job.token, "base": self.base,
+                "sig": sign(self.secret, f"job|{job.token}|{self.base}"),
+                "sites": [{"key": k, "url": u} for k, (_n, u) in job.sites.items()],
+                "rules": site_rules.for_extension()}
 
     @property
     def base(self) -> str:
@@ -287,9 +391,7 @@ class Bridge:
         ws = self._ws
         if not ws or ws.closed:
             return False
-        msg = {"type": "job", "job": {"token": job.token, "base": self.base,
-                                      "sites": [{"key": k, "url": u} for k, (_n, u) in job.sites.items()],
-                                      "rules": site_rules.for_extension()}}
+        msg = {"type": "job", "job": self.job_payload(job)}
         return ws.send_text(json.dumps(msg))
 
     def _open_trigger(self, job: Job, url: str, channel: str) -> bool:
@@ -313,7 +415,7 @@ class Bridge:
                 if not self._open_trigger(job, url, channel):
                     return
             if not job.hello.wait(HELLO_TIMEOUT):
-                self._finish(job, "", error=NO_EXTENSION)
+                self._finish(job, "", error=self.pair_problem or NO_EXTENSION)
                 return
         start = time.monotonic()
         while not job.finished:
@@ -412,11 +514,12 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.flush()
         conn = _WsConn(self.connection, self.rfile)
-        old = self.bridge._ws
-        self.bridge._ws = conn
-        if old is not None and old is not conn:
-            old.close()
+        bridge = self.bridge
+        # 互相確認身分：先送挑戰，擴充功能用配對碼回答對了，才把這條連線當成「自己的擴充功能」
+        nonce = secrets.token_hex(16)
+        authed = False
         try:
+            conn.send_text(json.dumps({"type": "challenge", "nonce": nonce}))
             while True:
                 text = conn.read_message()
                 if text is None:
@@ -425,14 +528,32 @@ class _Handler(BaseHTTPRequestHandler):
                     msg = json.loads(text)
                 except ValueError:
                     continue
-                if isinstance(msg, dict) and msg.get("type") == "hello":
-                    conn.version = str(msg.get("version") or "")
+                if not isinstance(msg, dict) or authed or msg.get("type") != "hello":
+                    continue
+                conn.version = str(msg.get("version") or "")
+                proof = msg.get("proof")
+                if not isinstance(proof, str) or not proof:
+                    bridge.pair_problem = UNPAIRED  # 舊版擴充功能，或找不到 pair.json
+                    break
+                if not hmac.compare_digest(proof, sign(bridge.secret, f"ext|{nonce}")):
+                    bridge.pair_problem = PAIR_MISMATCH
+                    break
+                their = str(msg.get("nonce") or "")[:128]
+                if not their or not conn.send_text(json.dumps(
+                        {"type": "welcome", "proof": sign(bridge.secret, f"app|{their}")})):
+                    break
+                authed = True
+                bridge.pair_problem = ""
+                old = bridge._ws
+                bridge._ws = conn
+                if old is not None and old is not conn:
+                    old.close()
         except (OSError, struct.error):
             pass
         finally:
-            conn.closed = True
-            if self.bridge._ws is conn:
-                self.bridge._ws = None
+            conn.close()
+            if bridge._ws is conn:
+                bridge._ws = None
             self.close_connection = True
 
     def do_GET(self):
@@ -445,9 +566,7 @@ class _Handler(BaseHTTPRequestHandler):
         job = self.bridge._job(token)
         if not job:
             return self._send(410, "這個讀取工作已經結束，可以關閉此分頁。")
-        payload = {"token": token, "base": self.bridge.base,
-                   "sites": [{"key": k, "url": u2} for k, (_n, u2) in job.sites.items()],
-                   "rules": site_rules.for_extension()}
+        payload = self.bridge.job_payload(job)
         names = "、".join(n for n, _u in job.sites.values())
         job_json = (json.dumps(payload).replace("<", "\\u003c").replace(">", "\\u003e")
                     .replace("&", "\\u0026"))

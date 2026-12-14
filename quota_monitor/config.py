@@ -156,4 +156,9 @@ def set_secret(provider: str, field: str, value: str) -> None:
 
 
 def get_secrets(provider: str, include_env: bool = True) -> dict:
-    return {f: get_secret(provider, f, include_env) for f in SECRET_FIELDS}
+    from .providers.base import remember_secret
+
+    out = {f: get_secret(provider, f, include_env) for f in SECRET_FIELDS}
+    for value in out.values():
+        remember_secret(value)  # 之後的錯誤訊息都會遮掉這個金鑰
+    return out

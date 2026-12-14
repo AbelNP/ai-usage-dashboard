@@ -40,6 +40,8 @@ description: 查使用者各家 AI 訂閱（Claude、ChatGPT、Gemini、Grok、C
   `remaining`（剩餘比例）、`reset_in`、`advice`。
 - `api`：`providers[]`，格式同 `sites[]`。
 - `problem` 不是空字串時：讀取沒有完整成功，把原因告訴使用者（常見：Chrome 沒開、擴充功能沒啟用）。
+- `read`、`recommend --live` 另有 `failed[]`：這次沒讀到新資料的網站代號（顯示的是上次的數字或沒有資料）。
+- 結束碼：`0` 全部讀到；`3` 部分網站沒讀到（其他照常輸出）；`1` 錯誤或全部沒讀到；`2` 指令用法錯誤。
 
 ## 回答方式
 

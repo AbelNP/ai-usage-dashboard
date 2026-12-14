@@ -17,7 +17,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from ext_helper import paired_extension_dir  # noqa: E402
 from quota_monitor import web_cache, web_reader  # noqa: E402
 from quota_monitor.providers import PROVIDERS, poe_provider  # noqa: E402
 from quota_monitor.sites.github_copilot import parse_github_copilot  # noqa: E402
@@ -416,7 +418,7 @@ class RealUsageApiTests(unittest.TestCase):
                  ("jimeng", "即夢", base + "/jimeng-page"),
                  ("kling", "可靈 Kling", base + "/kling-page"),
                  ("dreamina", "Dreamina", base + "/jm-dreamina-page")]
-        ext = str(ext_bridge.bundled_extension_dir())
+        ext = paired_extension_dir()
         c = Collector()
         with sync_playwright() as p:
             ctx = p.chromium.launch_persistent_context(

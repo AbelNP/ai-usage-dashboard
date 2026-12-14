@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import requests
 
-from .base import Metric, ProviderResult
+from .base import Metric, ProviderResult, bad_key
 
 NAME = "DeepSeek"
 BASE = "https://api.deepseek.com"
@@ -20,9 +20,12 @@ def fmt_money(currency: str, value) -> str:
 
 def fetch(settings: dict, secrets: dict) -> ProviderResult:
     res = ProviderResult(NAME)
-    api_key = secrets.get("api_key")
+    api_key = (secrets.get("api_key") or "").strip()
     if not api_key:
         res.notes.append("尚未設定金鑰：請在「設定」填入 DeepSeek API 金鑰（sk-...）。")
+        return res
+    if bad_key(api_key):
+        res.errors.append(bad_key(api_key))
         return res
 
     def balance_section() -> None:

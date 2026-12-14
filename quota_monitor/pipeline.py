@@ -65,7 +65,9 @@ def finish_web_result(res: ProviderResult, key: str, settings: dict,
         res.notes = [n for n in res.notes if "找不到額度相關的文字" not in n]
     if web_cache.is_good(res):
         if save_cache:
-            web_cache.save(key, res)
+            problem = web_cache.save(key, res)
+            if problem:
+                res.notes.append(problem + "（這次的數字照常顯示，但下次讀不到時沒有備用資料）")
     elif res.errors or not res.metrics:
         reason = (res.errors or res.notes or ["讀不到用量"])[0]
         stale: Optional[ProviderResult] = web_cache.cached_result(key, why=f"這次讀取失敗（{reason[:60]}）。")

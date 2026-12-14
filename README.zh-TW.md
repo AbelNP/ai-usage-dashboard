@@ -71,19 +71,22 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 **不會讀取什麼**
 
 - Cookie：擴充功能沒有 `cookies` 權限，也不讀 `document.cookie`。
-- 密碼、付款資料、瀏覽紀錄、書籤，以及任何不是它自己開的分頁。
+- 密碼、付款資料、瀏覽紀錄、書籤。
+- 你自己開的分頁，只有一個例外：**Antigravity、即夢、Dreamina、可靈**的網頁一載入，就會放進一小段程式（`capture.js`），你自己開的分頁也一樣。它包住網頁的 `fetch`／`XMLHttpRequest`，只把網址是用量或積分 API 的回應（`GetUserQuotaSummary`、`GetUserAccountSettings`、`user_credit`、`account/point`）複製一份，留在那個分頁的記憶體裡。它不改請求、不讀 cookie 或 token、不存到硬碟、不送到任何地方；擴充功能只在自己開這些網頁讀取時才拿這份複本。
 - 呼叫 ChatGPT、Notebook、Flow 自己的用量 API 時，擴充功能是在**那個網站的分頁裡**執行一小段程式，網站的登入 token 只在那個分頁裡使用，用法和網頁自己一樣。token 不會傳回擴充功能、不會送給程式，也不會存下來。
 
 **資料送到哪裡**
 
-- 只送到你電腦上的程式 `127.0.0.1`（埠 47821～47823）。每次讀取都用新的隨機通行碼，程式也只接受瀏覽器擴充功能的 WebSocket 連線。
+- 只送到你電腦上的程式 `127.0.0.1`（埠 47821～47823）。每次讀取都用新的隨機通行碼。
+- 程式和擴充功能用一組配對碼互相確認身分。程式第一次使用時產生一組隨機配對碼（`%APPDATA%\AIQuotaMonitor\ext_pair.json`），寫進擴充功能資料夾的 `pair.json`；網頁和其他擴充功能都讀不到這個檔案。工作內容要帶用配對碼算出的簽章，擴充功能才會開始讀；常駐連線也要雙方都答對對方的挑戰才會開始。其他擴充功能、或占用這個埠的其他程式，都不能派工作給擴充功能，也不能冒充擴充功能。
+- 擴充功能只會打開 `manifest.json` 列出的網站，收到其他網址也不開。
 - 用量頁面的側邊欄可能有你的名字、email 或最近的對話標題，這些文字只會送到本機程式（按「詳細」看得到），**不會寫進硬碟**：快取檔（`%APPDATA%\AIQuotaMonitor\web_cache.json`）只存卡片上的數字。
 
 **絕對不會做的事**
 
-- 購買、升級、訂閱、領取優惠、使用免費重設：這些按鈕一律不點。`lib/page.js` 裡寫死了一道限制：按鈕文字或標籤有購買、升級、訂閱、付款、領取、兌換、登出、刪除等字就拒絕點，網站規則檔改不掉。
+- 購買、升級、訂閱、領取優惠、使用免費重設：這些按鈕一律不點。程式裡寫死了一道限制（`lib/common.js` 的 `NEVER_CLICK`）：按鈕文字或標籤有購買、升級、訂閱、付款、領取、兌換、登出、刪除、取消等字就拒絕點，網站規則檔改不掉。每一種點擊和滑鼠移過去都套用這道限制，帳戶選單也一樣。改用真正的滑鼠點擊（見下表）之前，會再確認一次那個位置現在是什麼按鈕；畫面重繪後變成被禁止的按鈕就不點。
 - 改設定。會點的只有「打開顯示用量的選單」：Gemini Notebook 的設定齒輪和「用量」（備用方法才會點），以及 Google Flow、Higgsfield 右上角的帳戶選單。
-- 自己跑去讀。只有你按「讀取」或「全部讀取」時才會讀頁面。程式開著時，擴充功能會和程式保持本機連線（每 30 秒確認一次），但只是在等你按按鈕。
+- 自己跑去讀。只有你按「讀取」「全部讀取」，或執行 `aiud read`／`aiud recommend --live` 時才會讀頁面。程式開著時，擴充功能會和程式保持本機連線（每 30 秒確認一次），但只是在等你按按鈕。
 
 - 執行規則檔裡的程式：網站規則（`site_rules.json`）只有文字比對和開關，程式和擴充功能使用前都會逐條檢查。只有在你按「檢查更新」時，程式才會下載規則（`raw.githubusercontent.com`，只下載本專案的規則檔）。
 
@@ -92,9 +95,20 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 | 權限 | 用途 |
 |---|---|
 | `scripting` | 讀取它自己開的用量分頁上的文字；在那個分頁裡呼叫網站自己的用量 API。 |
-| `debugger` | 只在 Google 的按鈕不理會程式模擬的點擊時（Gemini Notebook 備用方法），對那個分頁送出一次真正的滑鼠點擊。那幾秒 Chrome 上方會出現「已開始偵錯」提示列。 |
+| `debugger` | 只在選單按鈕不理會程式模擬的點擊時（例如 Gemini Notebook 的設定齒輪），先確認那個位置的按鈕，再對那個分頁送出一次真正的滑鼠點擊。那幾秒 Chrome 上方會出現「已開始偵錯」提示列。 |
 | `alarms` | 每 30 秒確認一次和本機程式的連線。 |
-| 網站權限 | `manifest.json` 列出的 AI 網站（用來打開、讀取用量頁面），加上 `http://127.0.0.1`（和程式通訊）。 |
+| 網站權限 | 33 個 AI 網站位址（見下方，用來打開、讀取用量頁面），加上 `http://127.0.0.1`（和程式通訊）。 |
+
+**可以讀取的網站（`manifest.json` 申請的 34 個網站權限）**
+
+- Claude `claude.ai`・ChatGPT `chatgpt.com`・Grok `grok.com`・Perplexity `www.perplexity.ai`
+- Gemini `gemini.google.com`・Gemini Notebook `notebook.google.com`・Google Flow `flow.google.com`、`labs.google`・Antigravity `antigravity.google.com`
+- Copilot `account.microsoft.com`・GitHub Copilot `github.com`・Cursor `cursor.com`、`www.cursor.com`
+- 通義千問 `chat.qwen.ai`・Kimi `kimi.ai`、`www.kimi.ai`、`kimi.com`、`www.kimi.com`・Manus `manus.im`
+- Muse `muse.ai`・Muse Code `dev.meta.ai`・Higgsfield `higgsfield.ai`
+- 即夢 `jimeng.jianying.com`・Dreamina `dreamina.capcut.com`、`commerce-api-sg.capcut.com`、`commerce.us.capcut.com`
+- 可靈 `kling.ai`、`*.kling.ai`、`klingai.com`、`*.klingai.com`、`klingai.kuaishou.com`・海螺 `hailuoai.video`、`www.hailuoai.video`
+- 本機的程式：`http://127.0.0.1`
 
 所有程式碼都在 [`quota_monitor/chrome_extension/`](quota_monitor/chrome_extension/) 可以檢查；隨時可以在 `chrome://extensions` 移除擴充功能。
 

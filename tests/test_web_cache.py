@@ -53,6 +53,46 @@ class WebCacheTests(unittest.TestCase):
         self.assertEqual(web_cache.age_text(stale.fetched_at, now), "5 小時前")
         self.assertIsNone(web_cache.cached_result("grok"))
 
+    def test_concurrent_writers_keep_every_site(self):
+        """視窗版和 aiud（兩個程式）同時寫快取：每個網站都要留下來，不會被後寫的蓋掉。"""
+        import subprocess
+
+        root = str(Path(__file__).resolve().parents[1])
+        code = ("import sys; sys.path.insert(0, sys.argv[1]);"
+                "from quota_monitor import web_cache;"
+                "from quota_monitor.providers.base import Metric, ProviderResult;"
+                "[web_cache.save(f'{sys.argv[2]}{i}', ProviderResult('x', metrics=[Metric('a', '1%', 0.01)]))"
+                " for i in range(15)]")
+        procs = [subprocess.Popen([sys.executable, "-c", code, root, p]) for p in ("a", "b", "c")]
+        for p in procs:
+            self.assertEqual(p.wait(60), 0)
+        data = web_cache.load_all()
+        self.assertEqual(len(data), 45, sorted(data))
+        self.assertEqual(list(web_cache._path().parent.glob("*.tmp")), [])
+
+    def test_save_failure_is_reported(self):
+        res = ProviderResult("x", metrics=[Metric("a", "1%", 0.01)])
+        self.assertEqual(web_cache.save("ok", res), "")
+        with mock.patch.object(web_cache, "_replace", side_effect=PermissionError("locked")):
+            msg = web_cache.save("claude", res)
+        self.assertIn("無法寫入快取", msg)
+        self.assertEqual(list(web_cache._path().parent.glob("*.tmp")), [])
+        self.assertNotIn("claude", web_cache.load_all())
+
+    def test_derived_reset_alone_is_not_good(self):
+        """沒讀到用量時：不補每月重設；就算只有推算的重設列，也不算讀取成功、不蓋掉快取。"""
+        res = ProviderResult("Higgsfield")
+        web_reader.apply_monthly_reset(res, 27, "02:19")
+        web_reader.apply_weekly_reset(res, 0, "01:13")
+        self.assertEqual(res.metrics, [])
+        res = ProviderResult("Higgsfield", metrics=[Metric("方案", "Pro")])
+        web_reader.apply_monthly_reset(res, 27, "02:19")
+        self.assertEqual([m.label for m in res.metrics], ["方案"])
+        res.metrics.append(Metric("點數重設", "12/27（日）02:19"))
+        self.assertFalse(web_cache.is_good(res))
+        res.metrics.append(Metric("點數", "500 點"))
+        self.assertTrue(web_cache.is_good(res))
+
     def test_state(self):
         now = datetime.now().astimezone()
         r = ProviderResult("x", metrics=[Metric("a", "1%", 0.01)], fetched_at=now - timedelta(minutes=2))

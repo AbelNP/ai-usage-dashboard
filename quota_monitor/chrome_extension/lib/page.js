@@ -49,7 +49,9 @@ function grab(tabId, allFrames = false) {
 function openAccountMenu(tabId) {
   return chrome.scripting.executeScript({
     target: { tabId },
-    func: () => {
+    args: [NEVER_CLICK],
+    func: (neverSrc) => {
+      const NEVER = new RegExp(neverSrc, "i");
       const words = /(google\s*帳戶|google account|account|帳戶|账号|帳號|profile|個人資料|個人檔案|avatar|user menu|使用者選單)/i;
       let best = null;
       let bestScore = 0;
@@ -58,6 +60,8 @@ function openAccountMenu(tabId) {
         if (r.width < 16 || r.height < 16 || r.width > 160 || r.height > 120 || r.top > 220) continue;
         const label = (el.getAttribute("aria-label") || "") + " " + (el.getAttribute("title") || "");
         const img = el.querySelector("img");
+        // 安全限制：名稱或文字是購買、升級、登出…的按鈕一律不點
+        if (NEVER.test(label + " " + (el.innerText || "").slice(0, 200))) continue;
         let score = 0;
         if (words.test(label)) score += 2;
         if (img && /googleusercontent|avatar|profile|gravatar/i.test((img.src || "") + " " + (img.alt || ""))) score += 2;
@@ -79,7 +83,7 @@ async function clickStep(tabId, step, dry = false) {
   for (const allFrames of [false, true]) {
     let rs = [];
     try {
-      rs = await chrome.scripting.executeScript({ target: { tabId, allFrames }, args: [step.label || "", step.text || "", step.icon || "", dry], func: clickInPage });
+      rs = await chrome.scripting.executeScript({ target: { tabId, allFrames }, args: [step.label || "", step.text || "", step.icon || "", dry, NEVER_CLICK], func: clickInPage });
     } catch (e) { miss = "無法執行：" + ((e && e.message) || e); continue; }
     const hit = rs.find((r) => r.result && !String(r.result).startsWith("MISS:"));
     if (hit) {
@@ -112,6 +116,59 @@ async function trustedClick(tabId, x, y) {
   }
 }
 
+// 真實點擊前再確認一次：座標上現在是什麼按鈕。畫面可能已經重繪（選單關掉、彈出升級視窗），
+// 同一個位置換成了購買、升級、登出之類的按鈕：這時不點。
+async function pointProblem(tabId, x, y) {
+  try {
+    const [r] = await chrome.scripting.executeScript({
+      target: { tabId },
+      args: [x, y, NEVER_CLICK],
+      func: (x, y, neverSrc) => {
+        const NEVER = new RegExp(neverSrc, "i");
+        let el = document.elementFromPoint(x, y);
+        let ox = 0, oy = 0;
+        // 往 Shadow DOM 和同網域的 iframe 裡找最內層的元素
+        for (let d = 0; d < 12 && el; d++) {
+          if (el.shadowRoot) {
+            const inner = el.shadowRoot.elementFromPoint(x - ox, y - oy);
+            if (inner && inner !== el) { el = inner; continue; }
+          }
+          if (el.tagName === "IFRAME") {
+            let doc = null;
+            try { doc = el.contentDocument; } catch (e) { doc = null; }
+            if (!doc) break;
+            const fr = el.getBoundingClientRect();
+            ox += fr.left + el.clientLeft; oy += fr.top + el.clientTop;
+            const inner = doc.elementFromPoint(x - ox, y - oy);
+            if (!inner) break;
+            el = inner;
+            continue;
+          }
+          break;
+        }
+        if (!el) return "座標上已經沒有按鈕，不點";
+        const parts = [];
+        const textOf = (n) => (n.innerText || n.textContent || "").slice(0, 200);
+        // 由內往外看 6 層：名稱（aria-label、title）都要檢查；碰到第一個按鈕就看它的文字
+        for (let n = el, d = 0; n && d < 6; n = n.parentNode || n.host, d++) {
+          if (n.nodeType !== 1) continue;
+          parts.push(n.getAttribute("aria-label") || "", n.getAttribute("title") || "");
+          if (n.matches("button, a, [role='button'], [role='menuitem'], [role='menuitemradio'], [role='option'], li")) {
+            parts.push(textOf(n));
+            break;
+          }
+        }
+        parts.push(textOf(el));
+        const what = parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+        return NEVER.test(what) ? "安全限制：座標上的按鈕變成「" + what.slice(0, 30) + "」，不點" : "";
+      },
+    });
+    return (r && r.result) || "";
+  } catch (e) {
+    return "無法確認點擊位置，不點：" + ((e && e.message) || e);
+  }
+}
+
 async function trustedClickNow(tabId, x, y) {
   const target = { tabId };
   try {
@@ -120,6 +177,10 @@ async function trustedClickNow(tabId, x, y) {
     return "無法使用真實點擊：" + ((e && e.message) || e);
   }
   try {
+    // 偵錯提示列出現可能讓畫面移動：等一下再確認座標上的按鈕
+    await sleep(300);
+    const problem = await pointProblem(tabId, x, y);
+    if (problem) return problem;
     const send = (type, extra = {}) => chrome.debugger.sendCommand(target, "Input.dispatchMouseEvent",
       { type, x, y, button: "left", clickCount: 1, pointerType: "mouse", ...extra });
     await send("mouseMoved", { button: "none", clickCount: 0 });
@@ -136,9 +197,9 @@ async function trustedClickNow(tabId, x, y) {
 }
 
 // 在頁面（或 iframe）裡找按鈕並點一下；找到回傳「<標籤> 名稱」，找不到回傳「MISS:…」
-function clickInPage(labelSrc, textSrc, iconSrc, dry) {
-      // 安全限制（寫死在程式裡，網站規則檔改不掉）：不點任何購買、升級、領取、付款、登出、刪除的按鈕
-      const NEVER = /購買|购买|升級|升级|訂閱|订阅|付款|支付|結帳|领取|領取|兌換|兑换|登出|刪除|删除|取消訂閱|buy|purchase|upgrade|subscribe|checkout|pay\b|claim|redeem|sign ?out|log ?out|delete|cancel/i;
+function clickInPage(labelSrc, textSrc, iconSrc, dry, neverSrc) {
+      // 安全限制（common.js 的 NEVER_CLICK，寫死在程式裡，網站規則檔改不掉）：不點任何購買、升級、領取、付款、登出、刪除的按鈕
+      const NEVER = new RegExp(neverSrc, "i");
       const labelRe = labelSrc ? new RegExp(labelSrc, "i") : null;
       const textRe = textSrc ? new RegExp(textSrc, "i") : null;
       const iconRe = iconSrc ? new RegExp(iconSrc, "i") : null;
@@ -269,6 +330,9 @@ function clickInPage(labelSrc, textSrc, iconSrc, dry) {
       const what = [best.getAttribute("aria-label"), best.getAttribute("title"), textOf(best)].filter(Boolean).join(" ").slice(0, 200);
       if (NEVER.test(what)) return "MISS:安全限制：不點「" + what.slice(0, 30) + "」";
       const target = innermost(best);
+      const twhat = [target.getAttribute && target.getAttribute("aria-label"), target.getAttribute && target.getAttribute("title"),
+                     textOf(target)].filter(Boolean).join(" ").slice(0, 200);
+      if (target !== best && NEVER.test(twhat)) return "MISS:安全限制：不點「" + twhat.slice(0, 30) + "」";
       const tr = target.getBoundingClientRect();
       if (!dry) press(target);
       // 換算成整個分頁的座標：在 iframe 裡時加上每一層 iframe 的位置（同網域才算得出來）
@@ -290,8 +354,8 @@ function clickInPage(labelSrc, textSrc, iconSrc, dry) {
 function hoverStep(tabId, step) {
   return chrome.scripting.executeScript({
     target: { tabId },
-    args: [step.label || ""],
-    func: (labelSrc) => {
+    args: [step.label || "", NEVER_CLICK],
+    func: (labelSrc, neverSrc) => {
       const labelRe = new RegExp(labelSrc, "i");
       const account = /(account|帳戶|账号|帳號|profile|個人資料|avatar|upgrade|升級|search|搜尋)/i;
       let best = null;
@@ -322,7 +386,7 @@ function hoverStep(tabId, step) {
       if (!best) return false;
       // 安全限制：不碰購買、升級、領取類的按鈕（只是滑鼠移過去也不要）
       const what = [best.getAttribute("aria-label"), best.getAttribute("title"), best.innerText].filter(Boolean).join(" ");
-      if (/購買|购买|升級|升级|訂閱|付款|領取|领取|兌換|buy|purchase|upgrade|subscribe|checkout|claim|redeem/i.test(what)) return false;
+      if (new RegExp(neverSrc, "i").test(what)) return false;
       const r = best.getBoundingClientRect();
       const o = { bubbles: true, cancelable: true, composed: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
       const targets = [best, best.firstElementChild].filter(Boolean);

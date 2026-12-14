@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import re
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Optional
@@ -53,12 +55,52 @@ class ProviderResult:
         return json.dumps(self.raw, ensure_ascii=False, indent=2, default=str)
 
 
+# ---- 錯誤訊息裡不能出現金鑰 ----
+# requests 遇到金鑰含換行等字元時，錯誤訊息會把整個標頭值（Bearer sk-…）印出來；
+# 這裡把讀過的金鑰都記下來，錯誤訊息顯示或寫進 JSON 前一律換成「***」。
+_SECRETS: set[str] = set()
+_SECRETS_LOCK = threading.Lock()
+_SECRET_PATTERNS = [
+    re.compile(r"(?i)\b(bearer|basic|token)\s+[^\s'\",;]+"),
+    re.compile(r"(?i)((?:api[_-]?key|authorization|x-api-key)[\"']?\s*[:=]\s*[\"']?)[^\s'\",;]+"),
+    re.compile(r"\bsk-[A-Za-z0-9_\-]{8,}"),
+]
+
+
+def remember_secret(value: str) -> None:
+    """記下一個金鑰，之後的錯誤訊息都會把它遮掉。"""
+    if not value:
+        return
+    with _SECRETS_LOCK:
+        for part in [value, value.strip(), *value.split()]:
+            if len(part) >= 6:
+                _SECRETS.add(part)
+                _SECRETS.add(repr(part)[1:-1])  # 錯誤訊息常用 repr 顯示（換行變成 \\n）
+
+
+def redact(text: str) -> str:
+    with _SECRETS_LOCK:
+        known = sorted(_SECRETS, key=len, reverse=True)
+    for v in known:
+        text = text.replace(v, "***")
+    text = _SECRET_PATTERNS[0].sub(lambda m: m.group(1) + " ***", text)
+    text = _SECRET_PATTERNS[1].sub(lambda m: m.group(1) + "***", text)
+    return _SECRET_PATTERNS[2].sub("sk-***", text)
+
+
+def bad_key(value: str) -> str:
+    """金鑰格式檢查：含空白或換行（通常是複製時多貼了）時回傳錯誤訊息（不含金鑰本身）。"""
+    if any(ch.isspace() or ord(ch) < 32 for ch in value):
+        return "金鑰裡有空白或換行（可能複製時多貼了）：請到「設定」重新貼上金鑰。"
+    return ""
+
+
 def describe_error(exc: Exception) -> str:
     status = getattr(exc, "status_code", None)
     if status is None:
         resp = getattr(exc, "response", None)
         status = getattr(resp, "status_code", None)
-    msg = str(exc) or exc.__class__.__name__
+    msg = redact(str(exc) or exc.__class__.__name__)
     if len(msg) > 300:
         msg = msg[:300] + "…"
     hints = {

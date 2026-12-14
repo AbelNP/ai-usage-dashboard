@@ -6,6 +6,10 @@
 from __future__ import annotations
 
 import json
+import os
+import threading
+import time
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
 from typing import Optional
@@ -38,9 +42,13 @@ def describe(res: ProviderResult, key: str, mode: str, parsed_by_site: bool) -> 
     return {"source": f"{browser} 用量頁", "level": "low"}
 
 
+# 程式依設定自己補上的列（不是從網頁讀到的）：只有這些時不算讀到用量
+DERIVED_LABELS = {"方案", "點數重設", "下次重設"}
+
+
 def is_good(res: ProviderResult) -> bool:
-    """讀到可用的數字（不只是方案名稱）、沒有錯誤：才算成功，才寫進快取。"""
-    useful = [m for m in res.metrics if m.label != "方案"]
+    """讀到可用的數字（不只是方案名稱或依設定推算的重設時間）、沒有錯誤：才算成功，才寫進快取。"""
+    useful = [m for m in res.metrics if m.label not in DERIVED_LABELS]
     return bool(useful) and not res.errors
 
 
@@ -56,21 +64,91 @@ def load_all() -> dict:
         return {}
 
 
-def save(key: str, res: ProviderResult) -> None:
-    data = load_all()
-    data[key] = {
+LOCK_TIMEOUT = 5.0
+
+
+@contextmanager
+def _locked(timeout: float = LOCK_TIMEOUT):
+    """跨程序鎖：視窗版和 aiud 同時寫快取時，一次只讓一個寫（不然後寫的會蓋掉先寫的網站）。"""
+    f = open(config.config_dir() / "web_cache.lock", "a+b")
+    locked = False
+    try:
+        end = time.monotonic() + timeout
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+                break
+            except OSError:
+                if time.monotonic() > end:
+                    raise TimeoutError("快取檔正被另一個程式使用（等了 5 秒）") from None
+                time.sleep(0.05)
+        yield
+    finally:
+        if locked:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        f.close()
+
+
+def _replace(src, dst) -> None:
+    # Windows：另一個程式剛好在讀快取檔時，取代會暫時失敗，稍等再試
+    for i in range(10):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == 9:
+                raise
+            time.sleep(0.05)
+
+
+def save(key: str, res: ProviderResult) -> str:
+    """寫入快取；成功回傳空字串，失敗回傳原因（讀取結果照常顯示，只是下次不能拿來當備用資料）。"""
+    entry = {
         "provider": res.provider,
         "fetched_at": res.fetched_at.isoformat(),
         "metrics": [asdict(m) for m in res.metrics],
         "plan": (res.raw or {}).get("plan", ""),
         "provenance": (res.raw or {}).get("provenance", {}),
     }
+    tmp = None
     try:
-        tmp = _path().with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(_path())
-    except OSError:
-        pass  # 存不了快取不影響讀取
+        with _locked():
+            data = load_all()
+            data[key] = entry
+            # 每個程式、每個執行緒用自己的暫存檔，不會互相蓋掉
+            tmp = _path().with_name(f"web_cache.{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            _replace(tmp, _path())
+            tmp = None
+        return ""
+    except (OSError, TimeoutError) as exc:
+        return f"無法寫入快取：{exc}"
+    finally:
+        if tmp is not None:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
 
 def cached_result(key: str, now: Optional[datetime] = None, why: str = "") -> Optional[ProviderResult]:

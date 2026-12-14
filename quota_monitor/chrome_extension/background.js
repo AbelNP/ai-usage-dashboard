@@ -24,23 +24,87 @@ const CREDIT_TEXT = /\d[\d,]*\s*(點|points?|credits?|left)|(點數|credits?)\s*
 
 let running = false;
 
+// ---- 配對（和程式互相確認身分）----
+// 程式安裝擴充功能時會在這個資料夾寫一個 pair.json（隨機配對碼）。網頁和其他擴充功能都讀不到它。
+// 工作內容要帶用配對碼算出的簽章才接受；常駐連線也要先互相用配對碼回答挑戰。
+async function loadPair() {
+  try {
+    const r = await fetch(chrome.runtime.getURL("pair.json"), { cache: "no-store" });
+    if (!r.ok) return "";
+    const j = await r.json();
+    return j && typeof j.secret === "string" ? j.secret : "";
+  } catch (e) {
+    return "";
+  }
+}
+
+async function hmacHex(secret, message) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(message)));
+  return Array.from(sig, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function sameText(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+function randomHex(n) {
+  return Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// 工作內容的基本檢查：回傳位址必須是本機、網站清單格式正確、帶有正確的配對簽章
+async function jobProblem(job) {
+  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(job.base || "") || !Array.isArray(job.sites) ||
+      typeof job.token !== "string" || !job.sites.every((s) => s && typeof s.key === "string" && typeof s.url === "string")) {
+    return "工作內容不正確";
+  }
+  const secret = await loadPair();
+  if (!secret) return "擴充功能沒有配對碼：請在 AI Usage Dashboard 的「網頁額度」分頁按「🧩 安裝擴充功能」，再到擴充功能頁按 ⟳ 重新載入";
+  if (!sameText(job.sig, await hmacHex(secret, "job|" + job.token + "|" + job.base))) {
+    return "配對碼不符，已拒絕這次讀取（請在 AI Usage Dashboard 按「🧩 安裝擴充功能」，再到擴充功能頁按 ⟳ 重新載入）";
+  }
+  return "";
+}
+
+// 只讀 manifest.json 申請過的網站（程式送來的網址不在裡面就不開）
+const HOSTS = (chrome.runtime.getManifest().host_permissions || []).map((p) => {
+  const m = /^(https?):\/\/([^/]+)\//.exec(p);
+  return m ? { scheme: m[1], host: m[2].toLowerCase() } : null;
+}).filter(Boolean);
+
+function urlAllowed(url) {
+  let u;
+  try { u = new URL(url); } catch (e) { return false; }
+  const scheme = u.protocol.replace(":", "");
+  const host = u.hostname.toLowerCase();
+  return HOSTS.some((h) => h.scheme === scheme &&
+    (h.host === host || (h.host.startsWith("*.") && host.endsWith(h.host.slice(1)))));
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.type !== "aiqm-read") return;
   const job = msg.job || {};
   let origin = "";
   try { origin = new URL(sender.url).origin; } catch (e) { /* ignore */ }
-  // 只接受「程式自己開的本機頁面」發出的工作，且回傳位址必須是同一個本機埠
-  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(job.base || "") || origin !== job.base ||
-      !Array.isArray(job.sites) || typeof job.token !== "string") {
-    sendResponse({ ok: false, error: "工作內容不正確" });
-    return;
-  }
-  if (!startJob(job, sender.tab && sender.tab.id)) {
-    sendResponse({ ok: false, busy: true });
-    return;
-  }
-  sendResponse({ ok: true });
-  connectApp();  // 順便連上程式，下次按「讀取」就不用再開這個分頁
+  // 只接受「程式自己開的本機頁面」發出、帶正確配對簽章的工作，且回傳位址必須是同一個本機埠
+  jobProblem(job).then((problem) => {
+    if (!problem && origin !== job.base) problem = "工作內容不正確";
+    if (problem) {
+      sendResponse({ ok: false, error: problem });
+      return;
+    }
+    if (!startJob(job, sender.tab && sender.tab.id)) {
+      sendResponse({ ok: false, busy: true });
+      return;
+    }
+    sendResponse({ ok: true });
+    connectApp();  // 順便連上程式，下次按「讀取」就不用再開這個分頁
+  });
+  return true;  // 非同步回覆
 });
 
 async function post(job, path, body) {
@@ -104,27 +168,50 @@ function tryAppPort(port) {
     let ws;
     try { ws = new WebSocket("ws://127.0.0.1:" + port + "/aiqm/ws"); } catch (e) { resolve(false); return; }
     let beat = null;
-    const timer = setTimeout(() => { try { ws.close(); } catch (e) { /* ignore */ } resolve(false); }, 2000);
-    ws.onopen = () => {
-      clearTimeout(timer);
-      appWs = ws;
-      ws.send(JSON.stringify({ type: "hello", version: chrome.runtime.getManifest().version }));
-      // 每 20 秒送一次訊息：有往來的 WebSocket 會讓擴充功能保持清醒
-      beat = setInterval(() => { try { ws.send('{"type":"ping"}'); } catch (e) { /* ignore */ } }, 20000);
-      resolve(true);
-    };
+    let authed = false;
+    const myNonce = randomHex(16);
+    // 連上後要在 3 秒內完成互相確認身分，否則放棄這個埠
+    const timer = setTimeout(() => { try { ws.close(); } catch (e) { /* ignore */ } resolve(false); }, 3000);
+    const version = chrome.runtime.getManifest().version;
     ws.onerror = () => { clearTimeout(timer); resolve(false); };
     ws.onclose = () => {
+      clearTimeout(timer);
       if (beat) clearInterval(beat);
       if (appWs === ws) appWs = null;
+      resolve(false);
     };
-    ws.onmessage = (ev) => {
+    ws.onmessage = async (ev) => {
       let msg;
       try { msg = JSON.parse(ev.data); } catch (e) { return; }
-      if (!msg || msg.type !== "job") return;
+      if (!msg) return;
+      if (msg.type === "challenge" && !authed && typeof msg.nonce === "string") {
+        // 程式的挑戰：用配對碼回答，同時出一個挑戰給程式
+        const secret = await loadPair();
+        const hello = secret
+          ? { type: "hello", version, nonce: myNonce, proof: await hmacHex(secret, "ext|" + msg.nonce) }
+          : { type: "hello", version, unpaired: true };
+        try { ws.send(JSON.stringify(hello)); } catch (e) { /* ignore */ }
+        return;
+      }
+      if (msg.type === "welcome" && !authed) {
+        // 程式回答了我們的挑戰：對了才是真的 AI Usage Dashboard（不是占用這個埠的其他程式）
+        const secret = await loadPair();
+        if (!secret || !sameText(msg.proof, await hmacHex(secret, "app|" + myNonce))) {
+          try { ws.close(); } catch (e) { /* ignore */ }
+          return;
+        }
+        authed = true;
+        clearTimeout(timer);
+        appWs = ws;
+        // 每 20 秒送一次訊息：有往來的 WebSocket 會讓擴充功能保持清醒
+        beat = setInterval(() => { try { ws.send('{"type":"ping"}'); } catch (e) { /* ignore */ } }, 20000);
+        resolve(true);
+        return;
+      }
+      if (!authed || msg.type !== "job") return;
       const job = msg.job || {};
-      // 回傳位址必須是同一個本機埠
-      if (job.base !== "http://127.0.0.1:" + port || !Array.isArray(job.sites) || typeof job.token !== "string") return;
+      // 回傳位址必須是同一個本機埠，並帶正確的配對簽章
+      if (job.base !== "http://127.0.0.1:" + port || (await jobProblem(job))) return;
       const ok = startJob(job, undefined);
       try { ws.send(JSON.stringify({ type: ok ? "accepted" : "busy", token: job.token })); } catch (e) { /* ignore */ }
     };
@@ -154,8 +241,8 @@ async function readSite(site, rules) {
   const S = SITES[site.key] || {};                         // 這個網站的程式碼（sites/<網站>.js）
   let loginRe = null;
   try { loginRe = rules.login_url ? new RegExp(rules.login_url, "i") : null; } catch (e) { loginRe = null; }
-  if (!/^https:\/\//.test(site.url || "") && !/^http:\/\/127\.0\.0\.1[:/]/.test(site.url || "")) {
-    return { key: site.key, url: site.url, error: "網址必須以 https:// 開頭" };
+  if (!urlAllowed(site.url || "")) {
+    return { key: site.key, url: site.url, error: "這個網址不在擴充功能可以讀取的網站裡（只能讀 manifest.json 列出的網站）" };
   }
   const tab = await chrome.tabs.create({ url: site.url, active: false });
   let fgRelease = null;
