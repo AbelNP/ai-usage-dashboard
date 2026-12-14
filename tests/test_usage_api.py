@@ -57,6 +57,7 @@ class ApiBlockTests(unittest.TestCase):
         self.assertEqual(ms[1].hint, "")
 
     def test_same_reset_only_on_first_row(self):
+        self.assertEqual(web_reader.parse_api_block("【用量 API】\n百分比｜x｜0.683248｜\n【/用量 API】")[0].value, "0.7%")
         ms = web_reader.parse_api_block("【用量 API】\n百分比｜方案額度｜60｜2027-01-01T00:00:00Z\n"
                                         "百分比｜　└ Auto 模型｜40｜2027-01-01T00:00:00Z\n【/用量 API】")
         self.assertTrue(ms[0].hint)
