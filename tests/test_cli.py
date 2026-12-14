@@ -172,5 +172,20 @@ class RealReadTests(TempAppData):
         self.assertEqual(json.loads(out)["sites"][0]["metrics"][0]["label"], "5 小時（已使用）")
 
 
+class GuiDetectTests(unittest.TestCase):
+    def test_gui_running(self):
+        import socket
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        try:
+            port = srv.getsockname()[1]
+            self.assertTrue(cli.gui_running((port,)))
+        finally:
+            srv.close()
+        self.assertFalse(cli.gui_running((port,)))
+        self.assertFalse(cli.gui_running(()))
+
+
 if __name__ == "__main__":
     unittest.main()

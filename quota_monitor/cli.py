@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import socket
 import sys
 import threading
 import time
@@ -123,6 +124,17 @@ def cached(keys: list[str]) -> dict[str, Optional[ProviderResult]]:
     return {k: web_cache.cached_result(k) for k in keys}
 
 
+def gui_running(ports: tuple[int, ...] = ext_bridge.APP_PORTS) -> bool:
+    """視窗版開著時會占用一個固定埠，擴充功能也已經連在它上面（不會再連到這裡）。"""
+    for port in ports:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def read_live(keys: list[str], settings: dict, timeout: float = 240.0, connect_wait: float = 35.0,
               opener: Optional[Callable[[str], None]] = None,
               ports: tuple[int, ...] = ext_bridge.APP_PORTS,
@@ -137,14 +149,20 @@ def read_live(keys: list[str], settings: dict, timeout: float = 240.0, connect_w
     lock = threading.Lock()
 
     def on_result(k: str, r: ProviderResult) -> None:
+        failed = bool(r.errors) or not r.metrics
         with lock:
             results[k] = finish_web_result(r, k, settings)
-        log(f"  已讀到 {web_reader.DEFAULT_SITES[k]['name']}")
+        name = web_reader.DEFAULT_SITES[k]["name"]
+        log(f"  讀取失敗：{name}" if failed else f"  已讀到 {name}")
 
     def on_done(m: str) -> None:
         msg["text"] = m or ""
         done.set()
 
+    if ports and gui_running(ports):
+        # 視窗版占用了固定埠、擴充功能也連在視窗版上：不用等擴充功能連過來，直接用隨機埠＋觸發分頁
+        log("視窗版正在執行：改用觸發分頁通知擴充功能（Chrome 會短暫出現一個分頁）。")
+        ports = ()
     bridge = ext_bridge.Bridge(opener=opener, ports=ports)
     try:
         bridge.listen()
@@ -153,8 +171,6 @@ def read_live(keys: list[str], settings: dict, timeout: float = 240.0, connect_w
             # 擴充功能每 30 秒會試著連線：等它連上就不用開觸發分頁
             log("等待 Chrome 擴充功能連線…")
             bridge.wait_connected(connect_wait)
-        else:
-            log("GUI 正在執行（占用了連線埠）：改用觸發分頁通知擴充功能。")
         channel = settings["web"].get("browser") or "chrome"
         bridge.start([site_tuple(settings, k) for k in keys], channel, on_result, on_done)
         if not done.wait(timeout):
