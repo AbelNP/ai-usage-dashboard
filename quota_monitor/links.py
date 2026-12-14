@@ -76,7 +76,7 @@ QUICK_LINKS = [
         ("訂閱與點數", "https://hailuoai.video/subscribe"),
     ], "海螺（MiniMax）的影片生成用點數計算，免費帳號有贈送點數。"),
     ("可靈 Kling", "#00C2A8", [
-        ("可靈（國際版）", "https://app.klingai.com/global/"),
+        ("可靈（國際版）", "https://kling.ai/app/"),
         ("可靈（中國大陸版）", "https://klingai.kuaishou.com/"),
     ], "可靈（快手）的影片生成用靈感值計算，在網頁右上角可看剩餘靈感值。"),
     ("Poe", "#5D5CDE", [
