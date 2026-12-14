@@ -11,6 +11,14 @@ PLANS = [
      lambda m: "Muse Code" + (" " + m.group(1).strip() if m.group(1) else "")),
 ]
 
+_NO_SUB_RE = re.compile(r"^start building with a muse code subscription$", re.I)
+
+
+def detect_muse_code_plan(lines: list[str]) -> str:
+    """沒有訂閱時，用量頁上方是「Start building with a Muse Code subscription」的推銷：顯示「未訂閱」。"""
+    return "未訂閱" if any(_NO_SUB_RE.match(x) for x in lines[:200]) else ""
+
+
 ADAPTER = SiteAdapter(
     key="muse_code",
     name="Muse Code",
@@ -18,4 +26,5 @@ ADAPTER = SiteAdapter(
     url="https://dev.meta.ai/usage",
     home="https://dev.meta.ai/",
     plans=PLANS,
+    detect_plan=detect_muse_code_plan,
 )
