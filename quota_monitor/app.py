@@ -1540,8 +1540,16 @@ class App(tk.Tk):
 
     # ---- 檢查新版本
     def _auto_update_check(self) -> None:
+        if rel := updater.remembered(self.settings):
+            self._show_update(rel)  # 之前查到的新版：不用再連 GitHub 就顯示提示
         if updater.due(self.settings):
             self.check_updates(manual=False)
+
+    def _show_update(self, rel) -> None:
+        self.update_url = rel.url
+        self.update_btn.configure(text=f"⬆ 有新版 v{rel.version}，按此下載")
+        if not self.update_btn.winfo_ismapped():
+            self.update_btn.pack(side="left", padx=(12, 0))
 
     def check_updates(self, manual: bool = True) -> None:
         """在背景向 GitHub 查最新的正式版；結果交給 _poll 在主執行緒處理。"""
@@ -1557,6 +1565,7 @@ class App(tk.Tk):
         import time
         if isinstance(res, updater.NoReleaseYet):
             self.settings["last_update_check"] = int(time.time())
+            updater.remember(self.settings, None)
             config.save_settings(self.settings)
             if manual:
                 messagebox.showinfo("檢查新版本", f"GitHub 上還沒有正式版（目前 v{__version__}）。", parent=self)
@@ -1566,12 +1575,10 @@ class App(tk.Tk):
                 messagebox.showerror("檢查新版本", "無法連到 GitHub 檢查新版本：\n" + describe_error(res), parent=self)
             return  # 自動檢查失敗就安靜跳過，下次啟動再查
         self.settings["last_update_check"] = int(time.time())
+        updater.remember(self.settings, res)
         config.save_settings(self.settings)
         if res and updater.is_newer(res.version):
-            self.update_url = res.url
-            self.update_btn.configure(text=f"⬆ 有新版 v{res.version}，按此下載")
-            if not self.update_btn.winfo_ismapped():
-                self.update_btn.pack(side="left", padx=(12, 0))
+            self._show_update(res)
             if manual and messagebox.askyesno(
                     "檢查新版本", f"有新版 v{res.version}（目前 v{__version__}）。\n要打開下載頁嗎？", parent=self):
                 webbrowser.open(self.update_url)

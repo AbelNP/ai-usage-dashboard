@@ -54,6 +54,19 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(s["last_update_check"], 1000)
         self.assertEqual(updater.check(s, fake({"tag_name": "v99.0.0"}), now=2000).version, "99.0.0")
 
+    def test_remember(self):
+        s = {}
+        updater.remember(s, updater.Release("99.0.0", updater.RELEASES_URL))
+        rel = updater.remembered(s)
+        self.assertEqual((rel.version, rel.url), ("99.0.0", updater.RELEASES_URL))
+        s["check_updates"] = False
+        self.assertIsNone(updater.remembered(s))  # 關閉檢查就不提示
+        s["check_updates"] = True
+        updater.remember(s, updater.Release(__version__, updater.RELEASES_URL))  # 已是最新：清掉
+        self.assertNotIn("latest_release", s)
+        s["latest_release"] = {"version": "0.0.1", "url": updater.RELEASES_URL}  # 已經更新過了
+        self.assertIsNone(updater.remembered(s))
+
     def test_due(self):
         day = updater.CHECK_INTERVAL
         self.assertTrue(updater.due({}, now=10 * day))

@@ -76,6 +76,25 @@ def latest_release(fetch: Callable[[str, float], bytes] = _fetch, timeout: float
     return parse(json.loads(raw.decode("utf-8")))
 
 
+def remembered(settings: dict) -> Optional[Release]:
+    """上次檢查查到、比目前新的版本（存在設定裡）：啟動時直接顯示提示，不用再連 GitHub。"""
+    if not settings.get("check_updates", True):
+        return None
+    info = settings.get("latest_release")
+    if not isinstance(info, dict):
+        return None
+    version, url = str(info.get("version") or ""), info.get("url")
+    return Release(version, _safe_url(url)) if is_newer(version) else None
+
+
+def remember(settings: dict, rel: Optional[Release]) -> None:
+    """記下這次查到的最新版（沒有新版就清掉）。"""
+    if rel and is_newer(rel.version):
+        settings["latest_release"] = {"version": rel.version, "url": rel.url}
+    else:
+        settings.pop("latest_release", None)
+
+
 def due(settings: dict, now: Optional[float] = None) -> bool:
     """自動檢查：有開啟、而且距離上次檢查超過一天。"""
     if not settings.get("check_updates", True):
