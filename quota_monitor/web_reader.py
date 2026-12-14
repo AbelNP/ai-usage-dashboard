@@ -807,8 +807,12 @@ def next_weekly_reset(weekday: int, hhmm: str, now: Optional[datetime] = None) -
 
 def apply_weekly_reset(res: ProviderResult, weekday: int, hhmm: str,
                        now: Optional[datetime] = None) -> None:
-    """把「Resets Dec 11」這種只有日期的重設行，換成含時間與倒數的「下次重設」。"""
-    if res.errors and not res.metrics:
+    """把「Resets Dec 11」這種只有日期的重設行，換成含時間與倒數的「下次重設」。
+
+    這次什麼都沒讀到（例如停在人機驗證頁）就不加：否則只有設定算出來的重設時間，
+    卡片會被當成讀取成功（顯示「正常」、不改顯示上次的數字、也不顯示讀不到的原因）。
+    """
+    if not res.metrics:
         return
     now = now or datetime.now()
     t = next_weekly_reset(weekday, hhmm, now)
