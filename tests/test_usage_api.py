@@ -134,12 +134,51 @@ class HailuoTests(unittest.TestCase):
         self.assertEqual(self.parse("Pro Plan\nCredits: 860\nRenews on Jan 3"),
                          [("方案", "Hailuo Pro"), ("剩餘點數", "860 點")])
 
+    def test_real_pages(self):
+        # 2026-12 的海螺網頁：左側選單「0／升級」；作品的按讚數不能當成點數
+        nav = "MiniMax H3 Image 正式上線\n立即探索\n首頁\nDesign\nHot\n資產\n工具\n視頻\n圖像\nH3\n音頻\n0\n升級\n創建視頻\n推薦\n1127\n1277"
+        self.assertEqual(self.parse(nav), [("剩餘點數", "0 點")])
+        detail = "積分詳情\n剩餘積分\n1,250\n=\n會員積分\n1,000\n+\n補足積分\n0\n+\n獎勵積分\n250\n全部"
+        self.assertEqual(self.parse(detail), [("剩餘點數", "1,250 點")])
+        self.assertEqual(self.parse("首頁\n推薦\n1127\n1277\n2836"), [])
+
     def test_ranking_is_credit_based(self):
         from quota_monitor import ranking
         res = web_reader.result_from_text("海螺", "u", "https://hailuoai.video/", "860 Credits",
                                           web_reader.LOGIN_HINT_EXTENSION)
         web_reader.apply_site_parser(res, "hailuo")
         self.assertEqual(ranking.rank_one("hailuo", "海螺", res).tier, "點數制")
+
+
+class KlingPageTests(unittest.TestCase):
+    """點數 API 讀不到時，改讀可靈網頁畫面（2026-12 的 kling.ai/app）。"""
+
+    def parse(self, text):
+        res = web_reader.result_from_text("可靈 Kling", "u", "https://kling.ai/app/", text,
+                                          web_reader.LOGIN_HINT_EXTENSION)
+        web_reader.apply_site_parser(res, "kling")
+        return [(m.label, m.value) for m in res.metrics]
+
+    def test_sidebar(self):
+        page = ("Create Videos, Images and More in One Workspace\nUpgrade Now\nHome\nGenerate\nCanvas\nAssets\n66\n"
+                "Plans from\n$6.99\nVideo Generation\nRecommended\nFollows\ncreatorA\n296\ncreatorB\n634")
+        self.assertEqual(self.parse(page), [("剩餘靈感值", "66 點")])
+
+    def test_credit_dialog(self):
+        page = ("Home\nAssets\n66\nPersonal Workspace - Credit Details\nRemaining Credits\n1,066\n=\n"
+                "Membership Credits\n1,000\n+\nTop-up Credits\n0\n+\nBonus Credits\n66\nAll\nConsumed")
+        self.assertEqual(self.parse(page), [("剩餘靈感值", "1,066 點"), ("　└ 會員靈感值", "1,000 點"),
+                                            ("　└ 贈送靈感值", "66 點")])
+
+    def test_feed_numbers_are_not_credits(self):
+        self.assertEqual(self.parse("Home\nRecommended\ncreatorA\n296\ncreatorB\n634"), [])
+
+    def test_ranking_is_credit_based(self):
+        from quota_monitor import ranking
+        res = web_reader.result_from_text("可靈", "u", "https://kling.ai/app/", "Assets\n66\nPlans from",
+                                          web_reader.LOGIN_HINT_EXTENSION)
+        web_reader.apply_site_parser(res, "kling")
+        self.assertEqual(ranking.rank_one("kling", "可靈", res).tier, "點數制")
 
 
 class PoeHandler(BaseHTTPRequestHandler):

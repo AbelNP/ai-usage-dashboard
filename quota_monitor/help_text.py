@@ -200,15 +200,18 @@ Dreamina（即夢國際版，dreamina.capcut.com）：
   ⚠ 需要擴充功能 1.20.0 版：請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
 
 海螺 Hailuo（MiniMax，hailuoai.video）：
-  目前找不到公開整理的點數 API，所以讀網頁畫面上的點數（例如「1,250 Credits」「Credits: 860」）。
+  目前找不到公開整理的點數 API，所以讀網頁畫面上的點數：左側選單「升級」按鈕上的數字、
+  積分詳情的「剩餘積分」，或「1,250 Credits」「Credits: 860」這類文字。
   讀不到時，請在「設定 → 網頁讀取」把網址改成會顯示點數的那一頁（例如訂閱或帳戶頁）。
   ⚠ 需要擴充功能 1.20.0 版：請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
 
-可靈 Kling（快手，app.klingai.com）：
-  呼叫網頁自己的點數 API（/api/account/point）：剩餘靈感值。讀不到時改讀畫面文字。
+可靈 Kling（快手，kling.ai）：
+  1.41.2 起：先用網頁自己查點數時收到的回應，再呼叫點數 API（/api/account/point）；
+  都讀不到時改讀畫面：點數視窗的 Remaining Credits，或左側選單 Assets 下面的數字。
+  卡片顯示剩餘靈感值（有打開點數視窗時另列會員、購買、贈送靈感值）。
   中國大陸版請在「設定 → 網頁讀取」把網址改成 https://klingai.kuaishou.com/。
   API 網址和欄位是開源社群整理的（非官方文件）。
-  ⚠ 需要擴充功能 1.19.0 版：請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
+  ⚠ 需要擴充功能 1.21.0 版：請到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
 
 Manus：
   讀取 manus.im「設定 → 用量與計費」：剩餘積分、其中的免費點數，以及每日刷新積分與刷新時間

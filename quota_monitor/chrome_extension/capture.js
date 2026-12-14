@@ -2,8 +2,8 @@
 // 讓擴充功能讀取時不用等畫面畫出來（例如 Antigravity 在背景分頁不畫畫面），也不用自己呼叫 API（即夢、Dreamina）。
 // 只記下網址含有下列名稱的回應；不會改動請求、不會讀取 cookie 或 token，也不會存到硬碟或送到別處。
 (() => {
-  // user_credit：即夢／Dreamina 的積分（不含 user_credit_history）
-  const WANT = /GetUserQuotaSummary|GetUserAccountSettings|user_credit(?![_a-z])/;
+  // user_credit：即夢／Dreamina 的積分（不含 user_credit_history）；account/point：可靈的靈感值
+  const WANT = /GetUserQuotaSummary|GetUserAccountSettings|user_credit(?![_a-z])|account\/point(?![_a-z])/;
   const caps = (window.__aiudCaps = window.__aiudCaps || {});
   const keep = (url, text) => {
     const m = WANT.exec(String(url || ""));
