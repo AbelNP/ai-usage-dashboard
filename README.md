@@ -8,23 +8,38 @@ A Windows desktop app (Python + tkinter) that shows how much of your AI subscrip
 
 ![Web quota tab (test data)](docs/screenshot-web.png)
 
+## Quick start (Windows)
+
+1. Download `AIUsageDashboard.exe` from [Releases](https://github.com/AbelNP/ai-usage-dashboard/releases/latest) (no Python needed) and run it.
+   The exe is not code-signed, so Windows SmartScreen may say "Windows protected your PC": choose *More info → Run anyway*.
+2. The built-in help (❓) opens on first launch. On the **📊 web quota** tab, click **🧩 Install extension**, then in Chrome open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and select the folder the dialog shows.
+3. Sign in to the AI sites you use in that same Chrome, then click **▶ Read all**. The first time, the app explains what it reads and asks you to agree.
+4. Optional: enter DeepSeek, TypeSafe or Poe API keys under **⚙ Settings** to see API credits.
+
+To run from source instead, see [Run from source](#run-from-source).
+
 ## Features
 
 - **📊 Web quotas** – reads the usage pages of your subscriptions (or free plans) through your everyday Chrome, so you stay signed in with your own accounts:
-  Claude, ChatGPT, Grok, Gemini, Antigravity, Gemini Notebook, Google Flow, Higgsfield, Copilot, Perplexity, Qwen, Kimi, Manus, Cursor, GitHub Copilot, Muse (muse.ai), Muse Code (dev.meta.ai), Jimeng (jimeng.jianying.com), Dreamina (dreamina.capcut.com), Kling (klingai.com) and Hailuo (hailuoai.video).
+  Claude, ChatGPT, Grok, Gemini, Antigravity, Gemini Notebook, Google Flow, Higgsfield, Copilot, Perplexity, Qwen, Kimi, Manus, Cursor, GitHub Copilot, Muse (muse.ai), Muse Code (dev.meta.ai), Jimeng (jimeng.jianying.com), Dreamina (dreamina.capcut.com), Kling (kling.ai) and Hailuo (hailuoai.video).
   - Usage bars for 5-hour / daily / weekly limits, with reset times and countdowns.
   - Detects your plan name (e.g. Claude Pro, ChatGPT Plus, Google AI Pro); you can override it in Settings.
   - Credit-based services: converts "credits left" into "used / total" (e.g. Google Flow 50 per day + 1,000 per month, Higgsfield monthly credits and reset day).
   - **Free resets**: shows ChatGPT "usage limit resets" and Claude "full reset" cards with their expiry.
   - **Higgsfield special offers** from the gift menu, with days left.
   - **⏰ Deadline alerts**: anything expiring within 3 days turns red, within 7 days orange, and a banner lists the most urgent items.
+- **Overview strip** – one cell per service at the top (quota left, reset time), in recommended order; click a cell to jump to its card. The number of card columns follows the window width.
+- **☑ Choose items** – pick which services appear; hidden ones are skipped by **Read all**. Services are grouped by use (chat assistants, search and research, AI agents, coding, video / image creation).
 - **🏆 Which one should I use?** – ranks every service by remaining quota and time to reset (use what resets soon first, save what is almost empty) and suggests a daily budget.
 - **API credits** – DeepSeek account balance; TypeSafe (Jev) API key check and model list; Poe point balance and recent point usage.
 - **🌐 Usage pages** – one button opens any service's official usage or billing page in your browser.
-- **Card buttons** – Open (service home), Log in, Read, Details (raw text that was read).
+- **Card buttons** – ↗ Open (service home), 🔑 Log in, ⟳ Read, ⋯ Details (raw text that was read).
+- **Source and freshness on every card** – where the numbers came from (site API or page text), how reliable they are (high / medium / low) and when they were read. If a read fails, the last good numbers stay on the card, marked as stale.
 - **Health lights and diagnosis** – each card has a light (green OK, yellow stale or low-confidence, red failed, grey not read yet), and the status bar counts them. When a read fails, the card says which kind of problem it is and how to fix it:
   🔐 not signed in, 🤖 blocked by a bot check (Cloudflare / CAPTCHA), 🧩 page loaded but no usage found (the site probably changed), ⏳ page did not load.
 - **Hot-patchable site rules** – what to wait for, which menus to open and how to recognise login and bot-check pages live in a versioned file, `chrome_extension/site_rules.json`. When a site changes, **🛠 Site rules → Check for updates** downloads the latest rules from this repository, without updating the app or reloading the extension.
+- **New-version notice** – at start-up (at most once a day) the app checks this repository for a newer release and shows a green **⬆ New version** button. It never downloads or installs anything; turn it off under ⚙ Settings → General.
+- **Command line** – `aiud.exe` gives the same data in a terminal or to Claude Code (see [below](#command-line-version-aiud)).
 
 ## How web reading works
 
@@ -141,48 +156,70 @@ API quotas can refresh automatically every 5 / 15 / 30 / 60 minutes.
 
 ![API tab (test data)](docs/screenshot.png)
 
-## Install and run (Windows)
+## Command-line version (aiud)
 
-**Easiest: download the exe.** Get `AIUsageDashboard.exe` from this repository's
-[Releases](https://github.com/AbelNP/ai-usage-dashboard/releases/latest); no Python needed. GitHub Actions builds it
-from the public source code, and `SHA256SUMS.txt` on the same page lets you verify the file. Because the checksum file sits
-in the same Release as the exe, each exe also has a GitHub build provenance attestation, which shows it was built by this
-repository's Actions from that tag; with the GitHub CLI, run
-`gh attestation verify AIUsageDashboard.exe -R AbelNP/ai-usage-dashboard`. The exe is not code-signed,
-so Windows SmartScreen may warn on first run: choose *More info → Run anyway*. On start-up (at most once a day) the app
-checks for a newer release and only shows a notice; it never downloads or installs anything. You can turn this off in Settings.
+`aiud.exe` reads the same data from a terminal: `aiud status`, `aiud read claude`, `aiud recommend`, `aiud api`, each with `--json`, plus a Claude Code skill in `skill/ai-usage`. It shares settings, cache and keys with the window app, and its exit code tells scripts whether every site was read (0), some were not (3) or the read failed (1). Releases include a built `aiud.exe`. See [CLI.md](CLI.md) (Traditional Chinese) for all options and the JSON format.
 
-From source:
+## Upgrading
+
+1. Close the app, replace `AIUsageDashboard.exe` (and `aiud.exe`) with the new version, and start it. Settings, keys and the cache carry over.
+2. The app copies the new extension files into `%LOCALAPPDATA%\AIQuotaMonitor\chrome-extension` on start-up. Open `chrome://extensions` and click **⟳ Reload** on *AI Usage Dashboard connector*. If the extension is out of date, the cards say so.
+3. If you run from source: after pulling, delete `.venv` when `requirements.txt` changed, then run `run.bat` or `build.bat` again.
+
+[CHANGELOG.md](CHANGELOG.md) lists what changed in each version and which versions need the extension reloaded.
+
+## Uninstalling
+
+1. In `chrome://extensions`, remove *AI Usage Dashboard connector*.
+2. Delete `AIUsageDashboard.exe` and `aiud.exe`.
+3. Delete the data folders: `%APPDATA%\AIQuotaMonitor` (settings, cache, pairing key) and `%LOCALAPPDATA%\AIQuotaMonitor` (extension copy, dedicated browser profile).
+4. Remove saved API keys: open *Credential Manager → Windows Credentials* and delete the entries whose name contains `AIQuotaMonitor` (`cmdkey /list` lists them too).
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| "Windows protected your PC" on first run | The exe is not code-signed. Choose *More info → Run anyway*. You can check the file against `SHA256SUMS.txt` or with `gh attestation verify` first (see [Run from source](#run-from-source)). |
+| "No response from the extension" | Make sure Chrome is open, the extension is enabled in `chrome://extensions`, and Settings → Web reading uses the browser you installed it in. With several Chrome profiles, use the one that has the extension. |
+| "The extension has no pairing key" / "pairing key does not match" | Click **🧩 Install extension** again, then **⟳ Reload** the extension in `chrome://extensions`. This happens when the extension was loaded from another folder or the app's data folder was deleted. |
+| "The extension is busy" | Another read (the app, `aiud`, or an earlier read) is still running. Wait for it to finish; if that program was closed, the extension stops by itself within about 10 seconds. |
+| "The extension is out of date" | **⟳ Reload** it in `chrome://extensions`. |
+| 🔐 Not signed in | Click **🔑 Log in** on the card, sign in in Chrome, then read again. |
+| 🤖 Bot check | Open the site in Chrome, complete the check, wait a few minutes and read again. |
+| 🧩 Page loaded but no usage found | The site probably changed. Click **🛠 Site rules → Check for updates** and read again. |
+| A "started debugging this browser" bar appears | Expected for a few seconds when a Google menu needs a real click. Do not click *Cancel*. |
+| Chrome warns about developer-mode extensions at start-up | Choose to keep the extension. |
+| Nothing connects at all | The app listens on `127.0.0.1` ports 47821–47823. Another program using all three, or security software blocking local connections, stops the extension from reaching the app. |
+| `aiud read` exits with code 1 | Open the window app once, click **Read** and agree to the notice; `aiud` only works in the everyday-Chrome + extension mode. |
+
+## Keys and privacy
+
+- API keys are stored in **Windows Credential Manager** (service name `AIQuotaMonitor`), never in files. Environment variables `DEEPSEEK_API_KEY`, `TYPESAFE_API_KEY` and `POE_API_KEY` also work and take precedence.
+- Other settings are saved in `%APPDATA%\AIQuotaMonitor\config.json`. (Storage locations keep the app's former name, AI Quota Monitor, so existing keys and settings carry over.)
+- API keys are sent only to each service's official API (`api.deepseek.com`, `api.typesafe.ai`, `api.poe.com`), and are masked in error messages.
+- The update check only reads this repository's public latest version from `api.github.com` and sends no data. Turn it off under ⚙ Settings → General.
+- Page text that is read stays on your computer and is not saved to disk; only the card numbers are cached. See [Extension security](#extension-security-what-it-can-and-cannot-do).
+
+## Run from source
 
 1. Install [Python 3.10+](https://www.python.org/downloads/windows/). Tick *Add python.exe to PATH* and keep the *tcl/tk* option.
 2. Double-click `run.bat`. The first run creates a virtual environment and installs dependencies.
-3. The built-in help (❓) opens on first launch. Follow it to install the extension, and enter API keys under ⚙ Settings.
+
+**Verifying a downloaded exe.** GitHub Actions builds the Release files from the public source code. `SHA256SUMS.txt` on the same page lets you check the files, and each exe has a GitHub build provenance attestation showing it was built by this repository's Actions from that tag: with the GitHub CLI, run `gh attestation verify AIUsageDashboard.exe -R AbelNP/ai-usage-dashboard`.
 
 ### Build a single .exe
 
-Double-click `build.bat`. The executable is written to `dist\AIUsageDashboard.exe` and runs on PCs without Python. If you are upgrading from an older version, delete `.venv` first. The PyInstaller options live in `tools/build_exe.py`, shared by `build.bat` and GitHub Actions.
-
-### Command-line version (aiud)
-
-`aiud.exe` reads the same data from a terminal: `aiud status`, `aiud read claude`, `aiud recommend`, each with `--json`, plus a Claude Code skill in `skill/ai-usage`. It shares settings, cache and keys with the window app. Releases include a built `aiud.exe`; to build it yourself run `build_cli.bat`. See [CLI.md](CLI.md) (Traditional Chinese).
+Double-click `build.bat` for `dist\AIUsageDashboard.exe`, or `build_cli.bat` for `dist\aiud.exe`. Both run on PCs without Python. The PyInstaller options live in `tools/build_exe.py`, shared by both batch files and GitHub Actions. If you are upgrading from an older version, delete `.venv` first.
 
 ### Releasing (maintainers)
 
-1. Bump `__version__` in `quota_monitor/__init__.py` (for example `1.41.0`), commit and push to `main`.
-2. Create and push the matching tag: `git tag v1.41.0`, then `git push origin v1.41.0`.
-3. GitHub Actions (`.github/workflows/release.yml`) checks that the tag matches `__version__`, runs all tests (including the browser integration tests), builds on Windows, starts the built exe once (`tools/smoke_test.ps1`), records a build provenance attestation and publishes a Release with the exe and `SHA256SUMS.txt`. No secrets are needed.
+1. Bump `__version__` in `quota_monitor/__init__.py` (for example `1.45.0`), add the changes to `CHANGELOG.md`, commit and push to `main`.
+2. Create and push the matching tag: `git tag v1.45.0`, then `git push origin v1.45.0`.
+3. GitHub Actions (`.github/workflows/release.yml`) checks that the tag matches `__version__`, runs all tests (including the browser integration tests), builds on Windows, starts the built exe once (`tools/smoke_test.ps1`), records a build provenance attestation and publishes a Release with the exe files and `SHA256SUMS.txt`. No secrets are needed.
 
 Every push and pull request also runs `.github/workflows/ci.yml`: all tests, including the extension tests in a real Chromium, plus a Windows build that is started once to check that it opens.
 
 To try a build without publishing, open Actions → *Release* → *Run workflow*; the exe is attached to that run as an artifact for 7 days.
-
-## Keys and privacy
-
-- API keys are stored in **Windows Credential Manager** (service name `AIQuotaMonitor`), never in files. Environment variables such as `DEEPSEEK_API_KEY` also work and take precedence.
-- Other settings are saved in `%APPDATA%\AIQuotaMonitor\config.json`. (Storage locations keep the app's former name, AI Quota Monitor, so existing keys and settings carry over.)
-- API keys are sent only to each service's official API (`api.deepseek.com`, `api.typesafe.ai`, `api.poe.com`).
-- The update check only reads this repository's public latest version from `api.github.com` and sends no data. Turn it off under ⚙ Settings → General.
-- Page text that is read stays on your computer and is not saved to disk; only the card numbers are cached. See [Extension security](#extension-security-what-it-can-and-cannot-do).
 
 ## Development
 
@@ -194,36 +231,7 @@ python run_app.py
 
 Set `TEST_CHROMIUM_PATH` to a Chromium binary to also run the end-to-end tests, which load the real extension against mock pages.
 
-```
-quota_monitor/
-  app.py                 GUI (tkinter)
-  config.py              settings and key storage
-  help_text.py           in-app help
-  links.py               "Usage pages" menu
-  ranking.py             "Which one should I use?" ranking
-  web_reader.py          shared page-text parsing (numbers, dates, countdowns, credits);
-                         dedicated-profile mode (Playwright)
-  sites/                 one adapter per AI site (claude.py, chatgpt.py, grok.py, gemini.py,
-                         antigravity.py, flow.py, manus.py, ...): name, URLs, plan names,
-                         and that site's own parser
-  agy_cli.py             Antigravity via `agy usage --json`
-  web_cache.py           card source/reliability and the last-good cache
-  ext_bridge.py          extension mode: local server, opening the normal browser
-  diagnose.py            failure diagnosis (login / bot check / selector / load) and health lights
-  site_rules.py          versioned site rules: load, validate, update from GitHub, reset
-  updater.py             new-version check (GitHub latest release, notice only)
-  chrome_extension/      the connector extension (Manifest V3)
-    background.js        connection to the app and the read flow
-    site_rules.json      versioned text rules per site (hot-patchable)
-    lib/                 shared code: rules, page actions (with the no-buy safety block), RPC/API readers
-    sites/<key>.js       per-site code: how each site's API response becomes text
-  providers/             API providers (DeepSeek, TypeSafe, Poe)
-tests/                   unit tests and browser end-to-end tests
-```
-
-When a site changes its usage page, fix its file under `sites/`; other sites are not affected. To add a site, add `sites/<key>.py` with an `ADAPTER = SiteAdapter(...)` and add the key to `ORDER` in `sites/__init__.py`. Inside the browser, a site's code (RPC/API response formats) is in `chrome_extension/sites/<key>.js`; its text rules (what to wait for, which menu items to click) are in `chrome_extension/site_rules.json`. For a rules-only fix, raise `version` in `site_rules.json` and push it to `main`: users get it with **Check for updates**.
-
-To add an API provider, add a module with `fetch(settings, secrets) -> ProviderResult` under `providers/`, and register it in `PROVIDERS` (`providers/__init__.py`) and in `BRAND` and `SettingsDialog.FIELDS` (`app.py`).
+[CONTRIBUTING.md](CONTRIBUTING.md) (Traditional Chinese, with an English summary) describes the code layout and the full checklists for adding a site or an API provider. For a rules-only fix when a site changes, raise `version` in `chrome_extension/site_rules.json` and push it to `main`: users get it with **Check for updates**.
 
 ## License
 

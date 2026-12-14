@@ -2,6 +2,7 @@
 
 用法：python tools/build_exe.py          → dist/AIUsageDashboard.exe
      python tools/build_exe.py --cli    → 另外打包 dist/aiud.exe（有 run_cli.py 時）
+     python tools/build_exe.py --cli-only → 只打包 dist/aiud.exe（build_cli.bat 用）
 """
 from __future__ import annotations
 
@@ -35,8 +36,9 @@ def main(argv: list[str]) -> int:
     pair = ROOT / EXT / "pair.json"
     if pair.exists():
         pair.unlink()
-    run(COMMON + ["--windowed", "--name", "AIUsageDashboard", "run_app.py"])
-    if "--cli" in argv and (ROOT / "run_cli.py").exists():
+    if "--cli-only" not in argv:
+        run(COMMON + ["--windowed", "--name", "AIUsageDashboard", "run_app.py"])
+    if ("--cli" in argv or "--cli-only" in argv) and (ROOT / "run_cli.py").exists():
         run(COMMON + ["--console", "--name", "aiud", "run_cli.py"])
     return 0
 

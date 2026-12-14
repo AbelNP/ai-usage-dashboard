@@ -6,9 +6,8 @@ if not exist .venv (
   py -3 -m venv .venv || python -m venv .venv
 )
 .venv\Scripts\python -m pip install -r requirements.txt pyinstaller
-rem 本機的配對碼不能打包進 exe（每台電腦自己產生）
-if exist quota_monitor\chrome_extension\pair.json del quota_monitor\chrome_extension\pair.json
-.venv\Scripts\pyinstaller --noconfirm --onefile --console --name aiud --collect-submodules keyring.backends --collect-submodules quota_monitor --copy-metadata keyring --hidden-import win32ctypes.core --add-data "quota_monitor\chrome_extension;quota_monitor\chrome_extension" run_cli.py
+rem 打包參數和 build.bat、GitHub Actions 共用 tools\build_exe.py（也會先刪掉本機的配對碼 pair.json）
+.venv\Scripts\python tools\build_exe.py --cli-only
 echo.
 echo 完成：dist\aiud.exe
 echo 試試看：dist\aiud.exe status

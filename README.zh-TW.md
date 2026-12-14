@@ -2,22 +2,46 @@
 
 [English](README.md) | **繁體中文**
 
-在 Windows 上用圖形介面查詢 AI 服務的額度：
-
-- **📊 網頁額度**：透過你平常的 Chrome（沿用已登入的帳號，需安裝附帶的擴充功能），讀取 Claude、ChatGPT、Grok、Gemini、Google Flow、Antigravity、Gemini Notebook、Copilot、Perplexity、Qwen、Kimi、Manus、Higgsfield、Cursor、GitHub Copilot、Muse（muse.ai）、Muse Code（dev.meta.ai）、即夢、Dreamina、可靈、海螺訂閱／免費版的用量頁面，按「🏆 建議用哪家」依剩餘額度與重設時間排出現在該優先用哪家，並顯示訂閱方案名稱（例如 Claude Pro、ChatGPT Plus；偵測不到時可在設定手動填寫）。
-- **API 額度**：查詢 DeepSeek 開放平台的 API 帳戶餘額；檢查 TypeSafe（Jev）API 金鑰並列出可用模型；查詢 Poe 的點數餘額和最近用掉的點數。
-- **🔄 免費重設與 ⏰ 期限提醒**：顯示 ChatGPT「用量上限重設」、Claude「完整重設」與 Higgsfield 限時優惠的到期時間；3 天內到期紅色、7 天內橘色，分頁頂端列出最急的項目。
-- **點數換算**：Google Flow（每天 50＋每月 1,000 點）、Higgsfield（每月點數與重設日）換算成已使用比例。
-- **🌐 用量頁面**：右上角按鈕，用平常的瀏覽器一鍵開啟各家官方的用量／帳單頁面。
+Windows 桌面程式（Python＋tkinter）：在一個視窗裡看各家 AI 訂閱和 API 還剩多少額度，並建議現在先用哪家。
 
 ![網頁額度分頁（測試資料）](docs/screenshot-web.png)
 
-## 📊 網頁額度（訂閱方案／免費版）
+## 快速開始（Windows）
+
+1. 到 [Releases](https://github.com/AbelNP/ai-usage-dashboard/releases/latest) 下載 `AIUsageDashboard.exe`（不用安裝 Python），直接執行。
+   exe 沒有數位簽章，第一次執行時 Windows 可能顯示「Windows 已保護您的電腦」：按「其他資訊 → 仍要執行」。
+2. 第一次開啟會自動跳出「❓ 使用說明」。在「📊 網頁額度」分頁按「🧩 安裝擴充功能」，再到 Chrome 網址列輸入 `chrome://extensions`
+   → 打開「開發人員模式」→「載入未封裝項目」→ 選擇安裝視窗裡顯示的資料夾。
+3. 在同一個 Chrome 登入你用的 AI 網站，按「▶ 全部讀取」。第一次會先說明會讀什麼，請你同意。
+4. 要看 API 額度時，在「⚙ 設定」填入 DeepSeek、TypeSafe 或 Poe 的 API 金鑰。
+
+想從原始碼執行，見[從原始碼執行](#從原始碼執行)。
+
+## 功能
+
+- **📊 網頁額度**：透過你平常的 Chrome（沿用已登入的帳號），讀取各家訂閱／免費版的用量頁面：
+  Claude、ChatGPT、Grok、Gemini、Antigravity、Gemini Notebook、Google Flow、Higgsfield、Copilot、Perplexity、Qwen、Kimi、Manus、Cursor、GitHub Copilot、Muse（muse.ai）、Muse Code（dev.meta.ai）、即夢（jimeng.jianying.com）、Dreamina（dreamina.capcut.com）、可靈（kling.ai）、海螺（hailuoai.video）。
+  - 5 小時／每天／每週上限的進度條，附重設時間和倒數。
+  - 偵測訂閱方案名稱（例如 Claude Pro、ChatGPT Plus、Google AI Pro）；偵測不到時可在設定手動填寫。
+  - 點數制的服務：把「剩餘點數」換算成「已使用／總量」（例如 Google Flow 每天 50＋每月 1,000 點、Higgsfield 每月點數與重設日）。
+  - **🔄 免費重設**：ChatGPT「用量上限重設」、Claude「完整重設」，列出每一張的到期時間。
+  - **Higgsfield 限時優惠**：小禮物選單裡的優惠和剩幾天。
+  - **⏰ 期限提醒**：3 天內到期紅色、7 天內橘色，分頁頂端列出最急的項目。
+- **總覽列**：最上面每個服務一格（剩餘額度、重設時間），依建議順序排列，點一格跳到那張卡片。卡片欄數跟著視窗寬度調整。
+- **☑ 選擇項目**：勾選主畫面要顯示哪些服務，沒勾的「全部讀取」也不會讀。依用途分類：對話助理、搜尋與研究、AI 代理、程式開發、影片／圖片創作。
+- **🏆 建議用哪家**：依剩餘額度與重設時間排序（快重設的先用掉、快用完的省著用），並算出每天大約可用多少。
+- **API 額度**：DeepSeek 帳戶餘額；TypeSafe（Jev）金鑰檢查與可用模型；Poe 點數餘額和最近用掉的點數。
+- **🌐 用量頁面**：一鍵用平常的瀏覽器開啟各家官方的用量／帳單頁面。
+- **卡片按鈕**：↗ 開啟（服務首頁）、🔑 登入、⟳ 讀取、⋯ 詳細（讀到的完整文字）。
+- **每張卡片都寫資料來源與新舊**：數字從哪裡來（網站 API 或畫面文字）、可靠度（高／中／低）、多久前讀的。讀取失敗時保留上次成功的數字，標成舊資料。
+- **健康燈號與主動診斷**：每張卡片名稱前有燈號（綠＝正常、黃＝舊資料或可靠度低、紅＝讀不到、灰＝還沒讀），狀態列會統計數量。讀不到時卡片會直接說是哪一種問題、怎麼修：🔐 未登入、🤖 被人機驗證擋住（Cloudflare／CAPTCHA）、🧩 頁面有開但找不到用量（網站可能改版）、⏳ 頁面沒載入完成。
+- **網站規則可熱修補**：讀取時要等哪些字、要點哪些選單、怎麼認出登入頁和人機驗證頁，都寫在有版本號的 `chrome_extension/site_rules.json`。網站改版時按「🛠 網站規則 → 檢查更新」從本專案下載最新規則，不用更新程式、也不用重新載入擴充功能。
+- **新版本通知**：啟動時（最多一天一次）向本專案查有沒有新的正式版，有的話出現綠色的「⬆ 有新版」按鈕。不會自動下載或安裝，可在「⚙ 設定 → 一般」關閉。
+- **指令列版**：`aiud.exe` 在命令列或給 Claude Code 查同樣的資料（見[下方](#指令列版-aiudcli)）。
+
+## 📊 網頁額度怎麼讀
 
 各家都沒有提供查詢訂閱額度的官方 API，所以程式改用「讀網頁」，讀出用量頁面上的百分比、剩餘、重置時間等資訊。
-
-- **健康燈號與主動診斷**：每張卡片名稱前有燈號（綠＝正常、黃＝舊資料或可靠度低、紅＝讀不到、灰＝還沒讀），狀態列會統計數量。讀不到時卡片會直接說是哪一種問題、怎麼修：🔐 未登入、🤖 被人機驗證擋住（Cloudflare／CAPTCHA）、🧩 頁面有開但找不到用量（網站可能改版）、⏳ 頁面沒載入完成。
-- **網站規則可熱修補**：讀取時要等哪些字、要點哪些選單、怎麼認出登入頁和人機驗證頁，都寫在有版本號的 `chrome_extension/site_rules.json`。網站改版時按「🛠 網站規則 →檢查更新」從本專案下載最新規則，不用更新程式、也不用重新載入擴充功能。
 
 ### 方式一（預設）：平常的 Chrome ＋ 擴充功能，沿用已登入的帳號
 
@@ -132,38 +156,72 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 
 ![API 額度分頁（測試資料）](docs/screenshot.png)
 
-## 安裝與執行（Windows）
+## 指令列版 aiud（CLI）
 
-**最簡單：直接下載 exe。** 到本專案的 [Releases](https://github.com/AbelNP/ai-usage-dashboard/releases/latest) 下載
-`AIUsageDashboard.exe`，不用安裝 Python。exe 是 GitHub Actions 從公開的原始碼自動打包的；可以用同一頁的
-`SHA256SUMS.txt` 核對檔案。雜湊檔和 exe 放在同一份 Release，所以每個 exe 另外有 GitHub 的「建置來源證明」，
-證明它是本專案的 GitHub Actions 從那一版原始碼打包的；裝了 GitHub CLI 可以執行
-`gh attestation verify AIUsageDashboard.exe -R AbelNP/ai-usage-dashboard` 檢查。exe 沒有數位簽章，第一次執行時 Windows 可能顯示「Windows 已保護您的電腦」，
-按「其他資訊 → 仍要執行」即可。程式啟動時（最多一天一次）會檢查有沒有新版，只提示、不會自動安裝，可在設定關閉。
+`aiud.exe` 在命令列查額度：`aiud status`、`aiud read claude`、`aiud recommend`、`aiud api`，每個指令都可加 `--json`，
+也附 Claude Code skill（`skill/ai-usage`）。和視窗版共用設定、快取和金鑰；結束碼讓腳本知道是全部讀到（0）、
+部分沒讀到（3）還是讀取失敗（1）。Releases 頁面有打包好的 `aiud.exe`。所有參數和 JSON 格式見 [CLI.md](CLI.md)。
 
-從原始碼執行：
+## 升級
+
+1. 關掉程式，用新版的 `AIUsageDashboard.exe`（和 `aiud.exe`）取代舊檔，再開啟。設定、金鑰、快取都會保留。
+2. 程式啟動時會把新版擴充功能檔案複製到 `%LOCALAPPDATA%\AIQuotaMonitor\chrome-extension`。請到 `chrome://extensions`
+   在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。擴充功能是舊版時，卡片上會提醒。
+3. 從原始碼執行的話：更新程式後，`requirements.txt` 有變時先刪除 `.venv` 資料夾，再執行 `run.bat` 或 `build.bat`。
+
+各版本改了什麼、哪幾版需要重新載入擴充功能，見 [CHANGELOG.md](CHANGELOG.md)。
+
+## 移除
+
+1. 在 `chrome://extensions` 移除「AI Usage Dashboard 連接器」。
+2. 刪除 `AIUsageDashboard.exe` 和 `aiud.exe`。
+3. 刪除資料夾：`%APPDATA%\AIQuotaMonitor`（設定、快取、配對碼）和 `%LOCALAPPDATA%\AIQuotaMonitor`（擴充功能複本、專用瀏覽器設定檔）。
+4. 刪除存起來的 API 金鑰：打開「認證管理員 → Windows 認證」，刪除名稱含有 `AIQuotaMonitor` 的項目（也可以用 `cmdkey /list` 查看）。
+
+## 疑難排解
+
+| 狀況 | 怎麼做 |
+|---|---|
+| 第一次執行出現「Windows 已保護您的電腦」 | exe 沒有數位簽章。按「其他資訊 → 仍要執行」。想先確認檔案，可以用 `SHA256SUMS.txt` 或 `gh attestation verify` 核對（見[從原始碼執行](#從原始碼執行)）。 |
+| 「沒有收到擴充功能的回應」 | 確認 Chrome 開著、`chrome://extensions` 裡擴充功能已啟用、「設定 → 網頁讀取」選的瀏覽器就是裝了擴充功能的那一個。Chrome 有多個設定檔時，要用裝了擴充功能的那個。 |
+| 「擴充功能沒有配對碼」「配對碼和本程式不符」 | 按「🧩 安裝擴充功能」，再到 `chrome://extensions` 按 ⟳ 重新載入。擴充功能是從別的資料夾載入、或刪過程式的資料夾時會這樣。 |
+| 「擴充功能正在處理另一次讀取」 | 另一次讀取（視窗版、`aiud` 或上一次）還沒結束，等它讀完。那個程式已經關掉的話，約 10 秒後擴充功能會自己停下來。 |
+| 「擴充功能是舊版」 | 到 `chrome://extensions` 按 ⟳ 重新載入。 |
+| 🔐 未登入 | 按卡片的「🔑 登入」，在 Chrome 登入後再讀取。 |
+| 🤖 人機驗證 | 在 Chrome 打開網站、完成驗證，等幾分鐘再讀。 |
+| 🧩 頁面有開，但找不到用量 | 網站可能改版了。按「🛠 網站規則 → 檢查更新」再讀取。 |
+| Chrome 上方出現「已開始對這個瀏覽器進行偵錯」 | Google 的選單需要真正的滑鼠點擊時會出現幾秒，屬正常。不要按「取消」。 |
+| Chrome 啟動時提示停用開發人員模式擴充功能 | 選擇保留。 |
+| 完全連不上 | 程式使用本機 `127.0.0.1` 的 47821～47823 埠。三個埠都被其他程式占用，或防毒軟體擋住本機連線時，擴充功能會連不到程式。 |
+| `aiud read` 結束碼 1 | 先在視窗版按一次「讀取」並同意說明；`aiud` 只支援「平常的 Chrome＋擴充功能」模式。 |
+
+## 金鑰存放與安全
+
+- 金鑰存在 **Windows 認證管理員**（服務名稱 `AIQuotaMonitor`），不會寫進任何檔案。
+- 也可以改用環境變數 `DEEPSEEK_API_KEY`、`TYPESAFE_API_KEY`、`POE_API_KEY`（優先於認證管理員）。
+- 其他設定存在 `%APPDATA%\AIQuotaMonitor\config.json`。（存放位置沿用舊名 AI Quota Monitor，升級後金鑰與設定都還在。）
+- 金鑰只會傳送到該服務的官方 API（`api.deepseek.com`、`api.typesafe.ai`、`api.poe.com`），錯誤訊息裡會遮掉金鑰。
+- 檢查新版本只會讀取 `api.github.com` 上本專案公開的最新版號，不送出任何資料；可在「⚙ 設定 → 一般」關閉。
+- 讀到的頁面文字只留在你的電腦、不寫進硬碟；快取只存卡片上的數字。詳見[擴充功能安全說明](#擴充功能安全說明會做什麼不會做什麼)。
+
+## 從原始碼執行
 
 1. 安裝 [Python 3.10 以上](https://www.python.org/downloads/windows/)（安裝時勾選 *Add python.exe to PATH*，並保留 *tcl/tk* 選項）。
 2. 雙擊 `run.bat`。第一次會自動建立虛擬環境並安裝套件，之後直接開啟視窗。
-3. 第一次開啟時會自動跳出「❓ 使用說明」。網頁額度照說明安裝擴充功能；
-   DeepSeek、TypeSafe、Poe 金鑰在右上角「⚙ 設定」填入後按「儲存」。
+
+**核對下載的 exe**：Release 裡的檔案是 GitHub Actions 從公開的原始碼自動打包的。可以用同一頁的 `SHA256SUMS.txt` 核對檔案；
+每個 exe 另外有 GitHub 的「建置來源證明」，證明它是本專案的 GitHub Actions 從那一版原始碼打包的，裝了 GitHub CLI 可以執行
+`gh attestation verify AIUsageDashboard.exe -R AbelNP/ai-usage-dashboard` 檢查。
 
 ### 打包成單一 .exe
 
-（從舊版升級時，請先刪除 `.venv` 資料夾，讓套件重新安裝。）
-雙擊 `build.bat`，完成後執行檔在 `dist\AIUsageDashboard.exe`，可以複製到沒有安裝 Python 的電腦使用。
-打包參數寫在 `tools/build_exe.py`，`build.bat` 和 GitHub Actions 共用同一份。
-
-### 指令列版 aiud（CLI）
-
-`aiud.exe` 在命令列查額度，例如 `aiud status`、`aiud read claude`、`aiud recommend`，每個指令都可加 `--json`，
-也附 Claude Code skill（`skill/ai-usage`）。和視窗版共用設定、快取和金鑰。
-Releases 頁面有打包好的 `aiud.exe`；自己打包請雙擊 `build_cli.bat`。說明見 [CLI.md](CLI.md)。
+雙擊 `build.bat` 產生 `dist\AIUsageDashboard.exe`，或 `build_cli.bat` 產生 `dist\aiud.exe`，可以複製到沒有安裝 Python 的電腦使用。
+打包參數寫在 `tools/build_exe.py`，兩個批次檔和 GitHub Actions 共用同一份。從舊版升級時，請先刪除 `.venv` 資料夾，讓套件重新安裝。
 
 ### 發佈新版（維護者）
 
-1. 修改 `quota_monitor/__init__.py` 的 `__version__`，例如 `1.41.0`，commit 並推上 `main`。
-2. 建立並推送同名標籤：`git tag v1.41.0`、`git push origin v1.41.0`。
+1. 修改 `quota_monitor/__init__.py` 的 `__version__`，例如 `1.45.0`，在 `CHANGELOG.md` 寫上這版的改變，commit 並推上 `main`。
+2. 建立並推送同名標籤：`git tag v1.45.0`、`git push origin v1.45.0`。
 3. GitHub Actions（`.github/workflows/release.yml`）會確認標籤和 `__version__` 一致、跑全部測試（含瀏覽器整合測試），
    再在 Windows 上打包、實際開一次打包好的 exe（`tools/smoke_test.ps1`）、產生建置來源證明，
    建立 Release 並附上 exe 與 `SHA256SUMS.txt`。不需要設定任何密碼或金鑰。
@@ -173,14 +231,6 @@ Releases 頁面有打包好的 `aiud.exe`；自己打包請雙擊 `build_cli.bat
 
 想先試打包而不發佈：在 GitHub 的 Actions 頁面選「Release」→「Run workflow」，打包好的 exe 會放在該次執行的 Artifacts（保留 7 天）。
 
-## 金鑰存放與安全
-
-- 金鑰存在 **Windows 認證管理員**（服務名稱 `AIQuotaMonitor`），不會寫進任何檔案。
-- 其他設定存在 `%APPDATA%\AIQuotaMonitor\config.json`。（存放位置沿用舊名 AI Quota Monitor，升級後金鑰與設定都還在。）
-- 也可以改用環境變數 `DEEPSEEK_API_KEY`（優先於認證管理員）。
-- 金鑰只會傳送到該服務的官方 API（`api.deepseek.com`、`api.typesafe.ai`、`api.poe.com`）。
-- 檢查新版本只會讀取 `api.github.com` 上本專案公開的最新版號，不送出任何資料；可在「⚙ 設定 → 一般」關閉。
-
 ## 開發
 
 ```bash
@@ -189,44 +239,10 @@ python -m unittest discover tests   # 用本機假伺服器測試，不需要真
 python run_app.py
 ```
 
-程式結構：
+設定 `TEST_CHROMIUM_PATH`（Chromium 執行檔的路徑）時，也會跑端對端測試：用真的擴充功能讀假的網頁。
 
-```
-quota_monitor/
-  app.py                 GUI（tkinter）
-  config.py              設定檔與金鑰存取
-  help_text.py           程式內「使用說明」
-  links.py               「🌐 用量頁面」選單的網址
-  ranking.py             「🏆 建議用哪家」排行
-  web_reader.py          共用的網頁文字解析（數字、日期、倒數、點數）；專用瀏覽器模式（Playwright）
-  sites/                 每個 AI 網站一個 adapter（claude.py、chatgpt.py、grok.py、gemini.py、
-                         antigravity.py、flow.py、manus.py…）：名稱、網址、方案名稱、該網站專屬的解析
-  agy_cli.py             用 `agy usage --json` 讀 Antigravity
-  web_cache.py           卡片的資料來源／可靠度，以及上次成功讀取的快取
-  ext_bridge.py          擴充功能模式：本機伺服器、開啟平常的瀏覽器
-  diagnose.py            讀不到時的診斷（未登入／人機驗證／選擇器失效／沒載入）與健康燈號
-  site_rules.py          版本化網站規則：載入、檢查、從 GitHub 更新、還原
-  updater.py             檢查新版本（GitHub 最新正式版，只提示）
-  chrome_extension/      「AI Usage Dashboard 連接器」擴充功能（Manifest V3）
-    background.js        和程式的連線、讀取流程
-    site_rules.json      各網站的文字規則（有版本號，可熱修補）
-    lib/                 共用程式：規則、分頁動作（含不點購買／升級的安全限制）、RPC／API 讀取
-    sites/<key>.js       各網站專屬的程式碼（API 回應怎麼轉成文字）
-  providers/
-    base.py              共用資料結構
-    deepseek_provider.py
-    typesafe_provider.py
-    poe_provider.py
-tests/test_providers.py
-tests/test_ranking.py
-tests/test_web_reader.py   設定 TEST_CHROMIUM_PATH 時會用真的瀏覽器測試
-tests/test_ext_bridge.py   同上，會用真的 Chromium 載入擴充功能跑完整流程
-```
-
-網站改版時只要改 `sites/` 底下那個網站的檔案，不會影響其他網站。要新增網站：加一個 `sites/<key>.py`（裡面放 `ADAPTER = SiteAdapter(...)`），再把 key 加進 `sites/__init__.py` 的 `ORDER`。瀏覽器裡各網站的程式碼（RPC／API 回應格式）在 `chrome_extension/sites/<key>.js`，文字規則（要等哪些字、要點哪些選單）在 `chrome_extension/site_rules.json`。只改規則就能修好時：把 `site_rules.json` 的 `version` 加 1 推到 `main`，使用者按「檢查更新」就拿得到。
-
-新增服務：在 `providers/` 加一個有 `fetch(settings, secrets) -> ProviderResult` 的模組，
-並登記到 `providers/__init__.py` 的 `PROVIDERS` 與 `app.py` 的 `BRAND`、`SettingsDialog.FIELDS`。
+程式結構、新增網站或 API 服務的完整步驟，見 [CONTRIBUTING.md](CONTRIBUTING.md)。網站改版只要改規則時：
+把 `chrome_extension/site_rules.json` 的 `version` 加 1 推到 `main`，使用者按「檢查更新」就拿得到。
 
 ## 授權
 
@@ -235,3 +251,4 @@ tests/test_ext_bridge.py   同上，會用真的 Chromium 載入擴充功能跑�
 Claude、ChatGPT（`wham/usage`）、Cursor、Poe、Muse、Muse Code 的用量 API 網址和回應欄位，參考自 [CodexBar](https://github.com/steipete/CodexBar)（MIT 授權，© Peter Steinberger）。即夢、Dreamina、可靈的積分 API 參考自開源專案 jimeng2api、jimeng-free-api-all、klingCreator、dreamina-api（MIT 授權）。本專案的程式是另外撰寫的，沒有使用 CodexBar 讀取 cookie、token 的做法。
 
 本專案與 Anthropic、OpenAI、xAI、Google、Microsoft、Perplexity、阿里巴巴、Moonshot AI、Higgsfield、DeepSeek、TypeSafe、Anysphere（Cursor）、GitHub、Poe、Meta、字節跳動、快手、MiniMax 無關，各商標屬於其所有人。
+

@@ -7,7 +7,7 @@
 # (服務名稱, 品牌色, [(選單項目, 網址), ...], 說明)
 QUICK_LINKS = [
     ("Claude", "#D97757", [
-        ("訂閱用量（Pro／Max，claude.ai → 設定 → 用量）", "https://claude.ai/settings/usage"),
+        ("訂閱用量（Pro／Max，claude.ai → 設定 → 用量）", "https://claude.ai/new#settings/usage"),
         ("API 花費（Claude Console）", "https://platform.claude.com/spending/cost"),
         ("API 用量（Claude Console）", "https://platform.claude.com/spending/api-usage"),
     ], "訂閱方案可在「設定 → 用量」看到目前 5 小時時段與每週的用量。"),
@@ -50,7 +50,7 @@ QUICK_LINKS = [
         ("我的訂閱（方案與用量進度）", "https://kimi.ai/settings/subscription"),
     ], "Kimi 的「我的訂閱」頁可看方案、總使用量與重置時間。"),
     ("Manus", "#2B2B2B", [
-        ("用量與計費（設定 → 用量與計費）", "https://manus.im/app"),
+        ("用量與計費（設定 → 用量與計費）", "https://manus.im/app#settings/usage"),
     ], "Manus 的積分在「設定 → 用量與計費」：總積分、免費點數，以及每日刷新積分（免費版每天 16:00 刷新為 300）。"),
     ("Cursor", "#3C3C3C", [
         ("用量（Dashboard → Usage）", "https://cursor.com/dashboard?tab=usage"),
