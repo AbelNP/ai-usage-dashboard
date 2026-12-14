@@ -458,7 +458,9 @@ def parse_api_block(text: str) -> Optional[list[Metric]]:
             continue
         if kind == "百分比" and len(f) >= 3 and (pct := _num(f[2])) is not None:
             reset = api_time(f[3]) if len(f) > 3 else ""
-            out.append(Metric(_used_label(name), f"{pct:g}%", min(max(pct / 100, 0.0), 1.0),
+            # API 可能給很長的小數（例如 0.683248）：最多留一位小數
+            shown = f"{round(pct, 1):g}"
+            out.append(Metric(_used_label(name), f"{shown}%", min(max(pct / 100, 0.0), 1.0),
                               hint=f"{reset} 重設" if reset else ""))
         elif kind in ("金額", "數量") and len(f) >= 3 and (used := _num(f[2])) is not None:
             limit = _num(f[3]) if len(f) > 3 and f[3] else None
