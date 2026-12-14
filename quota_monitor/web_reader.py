@@ -499,7 +499,7 @@ def apply_site_parser(res: ProviderResult, key: str) -> bool:
         keep = [m for m in res.metrics if m.label == "方案"]
         res.metrics = keep + metrics
         # 專用解析讀到東西了：拿掉「沒有顯示額度資訊」這類提示
-        res.notes = [n for n in res.notes if "沒有顯示可讀取的額度資訊" not in n]
+        res.notes = [n for n in res.notes if "沒有顯示可讀取的額度資訊" not in n and "找不到額度相關的文字" not in n]
     return True
 
 
