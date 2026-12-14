@@ -150,6 +150,22 @@ class HailuoTests(unittest.TestCase):
         self.assertEqual(ranking.rank_one("hailuo", "海螺", res).tier, "點數制")
 
 
+class MuseCodeNoSubscriptionTests(unittest.TestCase):
+    def test_unsubscribed_is_not_an_error(self):
+        from quota_monitor import diagnose, site_rules
+        text = ("Skip to content\nModel API\nDashboard\nUsage\nStart building with a Muse Code subscription\n"
+                "Build, code and test using high-powered AI agents and more.\nView plans\nNot now\nUsage\n"
+                "Date range\nDec 8 – 14, 2026\n$0.00\nSpend\n0\n1\n2")
+        res = web_reader.result_from_text("Muse Code", "u", "https://dev.meta.ai/usage", text,
+                                          web_reader.LOGIN_HINT_EXTENSION)
+        web_reader.apply_site_parser(res, "muse_code")
+        web_reader.apply_plan(res, "muse_code")
+        self.assertEqual([(m.label, m.value) for m in res.metrics][:1], [("方案", "未訂閱")])
+        self.assertIsNone(diagnose.diagnose(res, "muse_code", site_rules.load()))
+        self.assertEqual(diagnose.health(res, True), "ok")
+        self.assertFalse(any("找不到額度" in n for n in res.notes))
+
+
 class KlingPageTests(unittest.TestCase):
     """點數 API 讀不到時，改讀可靈網頁畫面（2026-12 的 kling.ai/app）。"""
 

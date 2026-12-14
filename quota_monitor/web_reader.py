@@ -705,8 +705,11 @@ def apply_plan(res: ProviderResult, key: str, manual: str = "") -> None:
     plan = manual or detect_plan(key, text)
     if not plan and key in UPGRADE_MEANS_FREE and any(UPGRADE_LINE_RE.match(ln.strip()) for ln in text.splitlines()):
         plan = "免費方案"  # 頁面上方只有「升級」按鈕、沒有付費方案名稱
-    if plan == "免費方案":
-        res.raw["plan"] = "free"
+    if plan in ("免費方案", "未訂閱"):
+        res.raw["plan"] = "free"  # 沒有付費額度可查：不是讀取失敗
+    if plan == "未訂閱":
+        res.notes = [n for n in res.notes if "找不到額度相關的文字" not in n]
+        res.notes.insert(0, "這個帳號沒有訂閱，沒有額度可查。")
     if plan:
         res.raw["plan_name"] = plan
         res.metrics.insert(0, Metric("方案", plan))
