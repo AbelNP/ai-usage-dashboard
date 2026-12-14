@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -20,6 +21,10 @@ API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
 CHECK_INTERVAL = 24 * 3600
 MAX_BYTES = 512 * 1024
+
+
+class NoReleaseYet(Exception):
+    """GitHub 上還沒有發佈任何正式版（latest release 回 404）。"""
 
 
 @dataclass
@@ -55,8 +60,13 @@ def parse(data) -> Optional[Release]:
 def _fetch(url: str, timeout: float) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "ai-usage-dashboard-update-check",
                                                "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310（固定的 https 網址）
-        return resp.read(MAX_BYTES + 1)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310（固定的 https 網址）
+            return resp.read(MAX_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:  # 專案存在，但還沒有任何正式版
+            raise NoReleaseYet() from exc
+        raise
 
 
 def latest_release(fetch: Callable[[str, float], bytes] = _fetch, timeout: float = 10) -> Optional[Release]:

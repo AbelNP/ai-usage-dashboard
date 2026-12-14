@@ -34,6 +34,16 @@ class UpdaterTests(unittest.TestCase):
         self.assertIsNone(updater.latest_release(fake({"tag_name": "nightly"})))
         self.assertIsNone(updater.latest_release(fake([])))
 
+    def test_no_release_yet(self):
+        import urllib.error
+        from unittest import mock
+
+        def not_found(*a, **k):
+            raise urllib.error.HTTPError(updater.API_URL, 404, "Not Found", {}, None)
+        with mock.patch("urllib.request.urlopen", not_found):
+            with self.assertRaises(updater.NoReleaseYet):
+                updater.latest_release()
+
     def test_too_big(self):
         with self.assertRaises(ValueError):
             updater.latest_release(lambda u, t: b" " * (updater.MAX_BYTES + 1))
