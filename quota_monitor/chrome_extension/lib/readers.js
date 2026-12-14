@@ -7,7 +7,7 @@
 async function rpcRead(tabId, rpc) {
   let rs;
   try {
-    rs = await chrome.scripting.executeScript({
+    rs = await withTimeout(chrome.scripting.executeScript({
       target: { tabId, allFrames: true },
       world: "MAIN",
       args: [rpc.rpcid, rpc.freq, rpc.path],
@@ -56,7 +56,7 @@ async function rpcRead(tabId, rpc) {
         }
         return { error: "回應格式看不懂" };
       },
-    });
+    }), 25000, "RPC ");
   } catch (e) {
     return { error: String((e && e.message) || e) };
   }
@@ -70,7 +70,8 @@ async function rpcRead(tabId, rpc) {
 async function apiRead(tabId, api) {
   let rs;
   try {
-    rs = await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func: api.func });
+    rs = await withTimeout(chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func: api.func }),
+      25000, (api.name || "用量") + " API ");
   } catch (e) {
     return { error: String((e && e.message) || e) };
   }

@@ -61,6 +61,9 @@ UNPAIRED = ("擴充功能沒有配對碼（可能是舊版，或不是從本程�
 PAIR_MISMATCH = ("擴充功能的配對碼和本程式不符：請在「網頁額度」分頁按「🧩 安裝擴充功能」，"
                  "再到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。")
 
+EXT_BUSY = ("擴充功能正在處理另一次讀取（可能是 aiud、視窗版，或上一次還沒結束的讀取）。"
+            "請等它讀完再按「讀取」；上一次的程式已經關掉的話，約 10 秒後擴充功能會自己停下來。")
+
 NO_EXTENSION = ("沒有收到擴充功能的回應。請確認：① 已在平常的瀏覽器安裝並啟用「AI Usage Dashboard 連接器」"
                 "（網頁額度分頁的「🧩 安裝擴充功能」）；② 設定中選的瀏覽器就是裝了擴充功能的那一個；"
                 "③ 上一次的讀取已經結束。")
@@ -221,6 +224,7 @@ class Job:
     on_done: Callable[[str], None]
     pending: set[str] = field(default_factory=set)
     hello: threading.Event = field(default_factory=threading.Event)
+    busy: threading.Event = field(default_factory=threading.Event)  # 擴充功能回覆「正在忙」
     ext_version: str = ""
     finished: bool = False
     last_activity: float = field(default_factory=time.monotonic)
@@ -353,6 +357,15 @@ class Bridge:
         return self.connected()
 
     def shutdown(self) -> None:
+        # 還沒讀完就要關掉（aiud 等太久、視窗版關閉）：先請擴充功能停下來
+        with self._lock:
+            unfinished = [j for j in self._jobs.values() if not j.finished]
+            for j in unfinished:
+                j.finished = True
+        ws = self._ws
+        for j in unfinished:
+            if ws is not None and not ws.closed:
+                ws.send_text(json.dumps({"type": "cancel", "token": j.token}))
         if self._ws is not None:
             self._ws.close()
             self._ws = None
@@ -407,8 +420,13 @@ class Bridge:
 
     def _watchdog(self, job: Job, url: str, channel: str, use_ws: bool) -> None:
         # 優先用常駐連線靜默送出工作；擴充功能沒回應才開觸發分頁（會把瀏覽器帶到前景）
-        if use_ws and self._send_job_ws(job) and job.hello.wait(WS_HELLO_TIMEOUT):
+        sent = use_ws and self._send_job_ws(job)
+        if sent:
             self.last_route = "常駐連線"
+        if sent and self._wait_hello_or_busy(job, WS_HELLO_TIMEOUT):
+            if job.busy.is_set() and not job.hello.is_set():
+                self._finish(job, "", error=EXT_BUSY)
+                return
         elif not job.hello.is_set():
             if use_ws:
                 self.last_route = "觸發分頁"
@@ -428,6 +446,21 @@ class Bridge:
                 self._finish(job, "", error="這次讀取超過 10 分鐘，已停止。")
                 return
 
+    @staticmethod
+    def _wait_hello_or_busy(job: Job, timeout: float) -> bool:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if job.hello.is_set() or job.busy.is_set():
+                return True
+            time.sleep(0.05)
+        return job.hello.is_set() or job.busy.is_set()
+
+    def _mark_busy(self, token: str) -> None:
+        with self._lock:
+            job = self._jobs.get(token or "")
+        if job is not None:
+            job.busy.set()
+
     def _finish(self, job: Job, done_msg: str, error: str = "") -> None:
         with self._lock:
             if job.finished:
@@ -435,6 +468,11 @@ class Bridge:
             job.finished = True
             left = [k for k in job.sites if k in job.pending]
             job.pending.clear()
+        if left or error:
+            # 這次讀取提早結束（逾時、出錯）：通知擴充功能停下來、關掉分頁，下一次讀取才不會被當成「正在忙」
+            ws = self._ws
+            if ws is not None and not ws.closed:
+                ws.send_text(json.dumps({"type": "cancel", "token": job.token}))
         for k in left:
             job.on_result(k, ProviderResult(job.sites[k][0], errors=[error or "擴充功能沒有回傳這個網站的結果。"]))
         job.on_done(done_msg)
@@ -470,6 +508,11 @@ class Bridge:
             res.raw["title"] = str(data.get("title") or "")[:200]
             if isinstance(data.get("rules_version"), int):
                 res.raw["rules_version"] = data["rules_version"]
+            if data.get("rules_problem"):
+                # 兩邊的規則檢查不一致時，不要默默改用舊規則：寫出來，方便回報
+                res.raw["rules_problem"] = str(data["rules_problem"])[:200]
+                res.notes.append("擴充功能沒有使用程式送去的網站規則（" + res.raw["rules_problem"] +
+                                 "），改用擴充功能內建的規則。")
             log = str(data.get("click_log") or "")[:300]
             if log:
                 res.raw["click_log"] = log
@@ -528,7 +571,13 @@ class _Handler(BaseHTTPRequestHandler):
                     msg = json.loads(text)
                 except ValueError:
                     continue
-                if not isinstance(msg, dict) or authed or msg.get("type") != "hello":
+                if not isinstance(msg, dict):
+                    continue
+                if authed:
+                    if msg.get("type") == "busy":
+                        bridge._mark_busy(str(msg.get("token") or ""))
+                    continue
+                if msg.get("type") != "hello":
                     continue
                 conn.version = str(msg.get("version") or "")
                 proof = msg.get("proof")

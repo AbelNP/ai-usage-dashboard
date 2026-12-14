@@ -136,7 +136,9 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 
 **最簡單：直接下載 exe。** 到本專案的 [Releases](https://github.com/AbelNP/ai-usage-dashboard/releases/latest) 下載
 `AIUsageDashboard.exe`，不用安裝 Python。exe 是 GitHub Actions 從公開的原始碼自動打包的；可以用同一頁的
-`SHA256SUMS.txt` 核對檔案。exe 沒有數位簽章，第一次執行時 Windows 可能顯示「Windows 已保護您的電腦」，
+`SHA256SUMS.txt` 核對檔案。雜湊檔和 exe 放在同一份 Release，所以每個 exe 另外有 GitHub 的「建置來源證明」，
+證明它是本專案的 GitHub Actions 從那一版原始碼打包的；裝了 GitHub CLI 可以執行
+`gh attestation verify AIUsageDashboard.exe -R AbelNP/ai-usage-dashboard` 檢查。exe 沒有數位簽章，第一次執行時 Windows 可能顯示「Windows 已保護您的電腦」，
 按「其他資訊 → 仍要執行」即可。程式啟動時（最多一天一次）會檢查有沒有新版，只提示、不會自動安裝，可在設定關閉。
 
 從原始碼執行：
@@ -162,8 +164,12 @@ Releases 頁面有打包好的 `aiud.exe`；自己打包請雙擊 `build_cli.bat
 
 1. 修改 `quota_monitor/__init__.py` 的 `__version__`，例如 `1.41.0`，commit 並推上 `main`。
 2. 建立並推送同名標籤：`git tag v1.41.0`、`git push origin v1.41.0`。
-3. GitHub Actions（`.github/workflows/release.yml`）會先跑測試、確認標籤和 `__version__` 一致，
-   再在 Windows 上打包，建立 Release 並附上 exe 與 `SHA256SUMS.txt`。不需要設定任何密碼或金鑰。
+3. GitHub Actions（`.github/workflows/release.yml`）會確認標籤和 `__version__` 一致、跑全部測試（含瀏覽器整合測試），
+   再在 Windows 上打包、實際開一次打包好的 exe（`tools/smoke_test.ps1`）、產生建置來源證明，
+   建立 Release 並附上 exe 與 `SHA256SUMS.txt`。不需要設定任何密碼或金鑰。
+
+每次推送和 Pull Request 也會跑 `.github/workflows/ci.yml`：全部測試（擴充功能在真的 Chromium 裡測），
+以及在 Windows 打包並實際開一次 exe。
 
 想先試打包而不發佈：在 GitHub 的 Actions 頁面選「Release」→「Run workflow」，打包好的 exe 會放在該次執行的 Artifacts（保留 7 天）。
 

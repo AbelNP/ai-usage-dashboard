@@ -175,6 +175,40 @@ class SimulatedExtensionTests(unittest.TestCase):
         finally:
             ext_bridge.HELLO_TIMEOUT = old
 
+    def test_busy_extension_reported_quickly(self):
+        """擴充功能回覆「正在忙」：馬上結束並說明原因，不用等 30 秒、也不開觸發分頁。"""
+        s = self._ws_pair()
+        c = Collector()
+        t0 = time.monotonic()
+        self.bridge.start(SITES[:1], "chrome", c.on_result, c.on_done)
+        job = json.loads(self._ws_recv(s))["job"]
+        self._ws_send(s, json.dumps({"type": "busy", "token": job["token"]}))
+        self.assertTrue(c.done.wait(5))
+        self.assertLess(time.monotonic() - t0, 4)
+        self.assertIn("正在處理另一次讀取", c.results["claude"].errors[0])
+        self.assertEqual(self.opened, [])
+        s.close()
+
+    def test_timeout_sends_cancel(self):
+        """程式這邊逾時結束：通知擴充功能取消；之後擴充功能再回報，程式會回 403（擴充功能看到就停）。"""
+        s = self._ws_pair()
+        c = Collector()
+        old = ext_bridge.SITE_TIMEOUT
+        ext_bridge.SITE_TIMEOUT = 1.0
+        try:
+            self.bridge.start(SITES[:2], "chrome", c.on_result, c.on_done)
+            job = json.loads(self._ws_recv(s))["job"]
+            base, token = job["base"], job["token"]
+            self.assertEqual(post(base + "/aiqm/hello", {"token": token, "version": "x"}), 200)
+            self.assertTrue(c.done.wait(6))
+            msg = json.loads(self._ws_recv(s))
+            self.assertEqual(msg, {"type": "cancel", "token": token})
+            self.assertIn("逾時", c.results["claude"].errors[0])
+            self.assertEqual(post(base + "/aiqm/ping", {"token": token}), 403)
+        finally:
+            ext_bridge.SITE_TIMEOUT = old
+        s.close()
+
     def test_trigger_page_job_is_signed(self):
         c = Collector()
         url = self.bridge.start(SITES[:1], "chrome", c.on_result, c.on_done)
@@ -424,6 +458,75 @@ class RealExtensionTests(unittest.TestCase):
         self.assertEqual(got.get("剩餘積分（合計）"), "1,247 點", got)
         got = {m.label: m.value for m in times["/manus-home-tick"][1].metrics}
         self.assertEqual(got.get("剩餘積分"), "1,247 點", got)
+
+    def test_cancel_closes_tabs_and_frees_extension(self):
+        """程式取消一次讀取（逾時）：擴充功能關掉分頁、馬上可以接下一次讀取（不會一直「正在忙」）。"""
+        from http.server import BaseHTTPRequestHandler
+
+        from playwright.sync_api import sync_playwright
+
+        release = threading.Event()
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                if self.path == "/hang":
+                    release.wait(60)  # 網頁一直載入不完
+                body = b"<html><body>Weekly usage<br>12% used</body></html>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_port}"
+        ext = paired_extension_dir()
+        bridge = ext_bridge.Bridge(opener=lambda u: None)
+        bridge.listen()
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                tempfile.mkdtemp(), executable_path=os.environ["TEST_CHROMIUM_PATH"], headless=False,
+                args=[f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
+            try:
+                keep = ctx.pages[0] if ctx.pages else ctx.new_page()
+                if not ctx.service_workers:
+                    ctx.wait_for_event("serviceworker", timeout=15_000)
+                sw = ctx.service_workers[0]
+                self.assertTrue(bridge.wait_connected(20), "擴充功能沒有連上常駐連線")
+                c1 = Collector()
+                bridge.start([("claude", "Claude", base + "/hang")], "chrome", c1.on_result, c1.on_done)
+                job1 = next(iter(bridge._jobs.values()))
+                self.assertTrue(job1.hello.wait(10))
+                keep.wait_for_timeout(1500)
+                hang_tabs = sw.evaluate("async () => (await chrome.tabs.query({})).filter(t => (t.url || t.pendingUrl || '').includes('/hang')).length")
+                self.assertEqual(hang_tabs, 1)
+                bridge._finish(job1, "", error="測試：程式逾時")  # 模擬程式這邊逾時
+                left = None
+                for _ in range(20):
+                    keep.wait_for_timeout(250)
+                    left = sw.evaluate("async () => ({ tabs: (await chrome.tabs.query({})).filter(t => (t.url || t.pendingUrl || '').includes('/hang')).length, running })")
+                    if left["tabs"] == 0 and not left["running"]:
+                        break
+                self.assertEqual(left, {"tabs": 0, "running": False})
+                c2 = Collector()
+                bridge.start([("claude", "Claude", base + "/ok")], "chrome", c2.on_result, c2.on_done)
+                for _ in range(120):
+                    if c2.done.is_set():
+                        break
+                    keep.wait_for_timeout(250)
+                bridge.shutdown()
+            finally:
+                release.set()
+                ctx.close()
+                srv.shutdown()
+        self.assertTrue(c2.done.is_set())
+        self.assertEqual(c2.results["claude"].errors, [])
+        self.assertIn("12%", [m.value for m in c2.results["claude"].metrics])
 
     def test_safety_checks_in_extension(self):
         """擴充功能裡的檢查：沒簽章／簽章不對的工作被拒絕；不在清單裡的網址不開；真實點擊前座標上若是升級按鈕就不點。"""

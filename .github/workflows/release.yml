@@ -1,6 +1,7 @@
-# 自動打包：推送 v 開頭的標籤（例如 v1.41.0）→ 測試 → 在 Windows 上打包 → 建立 GitHub Release。
+# 自動打包：推送 v 開頭的標籤（例如 v1.41.0）→ 全部測試（含瀏覽器整合測試）→ 在 Windows 上打包 →
+# 檢查打包好的 exe 開得起來 → 產生建置來源證明（attestation）→ 建立 GitHub Release。
 # 在 Actions 頁面手動按「Run workflow」：只打包測試用的 exe（Artifacts 下載，保留 7 天），不建立 Release。
-# 不需要任何密碼或金鑰：建立 Release 用的是 GitHub 每次自動提供的臨時權限（GITHUB_TOKEN）。
+# 不需要任何密碼或金鑰：建立 Release 和來源證明用的是 GitHub 每次自動提供的臨時權限。
 name: Release
 
 on:
@@ -12,25 +13,26 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  version:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - name: 確認標籤和程式版本一致
         if: startsWith(github.ref, 'refs/tags/')
-        run: python tools/check_version.py "${{ github.ref_name }}"
-      - run: pip install -r requirements.txt
-      - name: 執行測試（不含需要瀏覽器的測試）
-        run: python -m unittest discover tests
+        run: python3 tools/check_version.py "${{ github.ref_name }}"
+
+  test:
+    uses: ./.github/workflows/ci.yml
+    with:
+      windows: "no"
 
   build:
-    needs: test
+    needs: [version, test]
     runs-on: windows-latest
     permissions:
       contents: write
+      id-token: write      # 產生建置來源證明用
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -39,6 +41,14 @@ jobs:
       - run: pip install -r requirements.txt pyinstaller
       - name: 打包 exe
         run: python tools/build_exe.py --cli
+      - name: 檢查打包好的 exe
+        shell: pwsh
+        run: ./tools/smoke_test.ps1
+      - name: 產生建置來源證明（證明 exe 是這個專案的 GitHub Actions 從這一版原始碼打包的）
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.exe
       - name: 計算 SHA-256
         shell: pwsh
         run: |

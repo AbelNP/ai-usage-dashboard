@@ -107,37 +107,69 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;  // 非同步回覆
 });
 
+// 送回程式：最多等 15 秒（程式卡住或已關閉時不要一直等）。回傳 HTTP 狀態碼（連不上時丟出錯誤）
 async function post(job, path, body) {
   const r = await fetch(job.base + path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(Object.assign({ token: job.token }, body)),
+    signal: AbortSignal.timeout(15000),
   });
-  return r.ok;
+  // 403／410：程式已經結束這個工作（逾時、使用者關掉程式後重開）：不用再讀了
+  if (r.status === 403 || r.status === 410) cancelJob(job, "程式已經結束這次讀取");
+  return r.status;
 }
 
 // 同時讀幾個網站（每個網站各自一個背景分頁）
 const POOL = 3;
+// 一個網站最多讀多久（一般 10–60 秒；含排隊等切到前景的時間。網頁或 API 卡住時不要拖住整次讀取）
+const SITE_LIMIT = 300000;
+
+let currentJob = null;
+
+// 取消目前的工作：不再開新的網站，並關掉已經開的分頁（正在讀的步驟會因為分頁關掉而很快結束）
+function cancelJob(job, why) {
+  if (!job || job.cancelled) return;
+  job.cancelled = why || "已取消";
+  if (job.onCancel) job.onCancel();
+  for (const id of job.tabs) chrome.tabs.remove(id).catch(() => {});
+  job.tabs.clear();
+}
 
 async function runJob(job, triggerTabId) {
+  job.tabs = new Set();
+  job.cancelled = "";
+  // 取消時：正在等的網站不用等它讀完（分頁已經關了），工作馬上結束
+  const whenCancelled = new Promise((resolve) => { job.onCancel = resolve; });
+  currentJob = job;
   try {
     await post(job, "/aiqm/hello", { version: chrome.runtime.getManifest().version });
   } catch (e) {
     return;
   }
+  if (job.cancelled) return;
   // 心跳：讀取期間每 10 秒告訴程式「還在讀」，程式就不會誤判逾時
-  const beat = setInterval(() => { post(job, "/aiqm/ping", {}).catch(() => {}); }, 10000);
+  // 連續 2 次（約 20 秒）連不到程式：程式已經關掉了，停下來、關掉分頁
+  let missed = 0;
+  const beat = setInterval(() => {
+    post(job, "/aiqm/ping", {}).then(() => { missed = 0; }).catch(() => {
+      missed += 1;
+      if (missed >= 2) cancelJob(job, "連不到程式（可能已經關掉）");
+    });
+  }, 10000);
   const rules = await rulesForJob(job);
   const queue = [...job.sites];
   const worker = async () => {
-    while (queue.length) {
+    while (queue.length && !job.cancelled) {
       const site = queue.shift();
       let res;
       try {
-        res = await readSite(site, rules);
+        res = await Promise.race([withTimeout(readSite(site, rules, job), SITE_LIMIT, "讀取這個網站"),
+                                  whenCancelled.then(() => ({ key: site.key, url: site.url, error: job.cancelled }))]);
       } catch (e) {
         res = { key: site.key, url: site.url, error: String((e && e.message) || e) };
       }
+      if (job.cancelled) break;
       try { await post(job, "/aiqm/result", res); } catch (e) { /* 程式可能已關閉 */ }
     }
   };
@@ -145,8 +177,12 @@ async function runJob(job, triggerTabId) {
     await Promise.all(Array.from({ length: Math.min(POOL, queue.length) }, worker));
   } finally {
     clearInterval(beat);
+    if (currentJob === job) currentJob = null;
   }
-  try { await post(job, "/aiqm/done", {}); } catch (e) { /* ignore */ }
+  if (!job.cancelled) {
+    try { await post(job, "/aiqm/done", {}); } catch (e) { /* ignore */ }
+  }
+  cancelJob(job, "完成");  // 關掉逾時後還沒關的分頁
   if (triggerTabId !== undefined) chrome.tabs.remove(triggerTabId).catch(() => {});
 }
 
@@ -159,7 +195,10 @@ let connecting = false;
 function startJob(job, triggerTabId) {
   if (running) return false;
   running = true;
-  runJob(job, triggerTabId).finally(() => { running = false; });
+  runJob(job, triggerTabId).finally(() => {
+    running = false;
+    if (currentJob === job) currentJob = null;
+  });
   return true;
 }
 
@@ -208,6 +247,11 @@ function tryAppPort(port) {
         resolve(true);
         return;
       }
+      if (authed && msg.type === "cancel") {
+        // 程式那邊已經結束這次讀取（逾時或關掉）：停止讀、關掉分頁
+        if (currentJob && currentJob.token === msg.token) cancelJob(currentJob, "程式取消了這次讀取");
+        return;
+      }
       if (!authed || msg.type !== "job") return;
       const job = msg.job || {};
       // 回傳位址必須是同一個本機埠，並帶正確的配對簽章
@@ -236,7 +280,7 @@ chrome.runtime.onStartup.addListener(connectApp);
 chrome.runtime.onInstalled.addListener(connectApp);
 connectApp();
 
-async function readSite(site, rules) {
+async function readSite(site, rules, job) {
   const R = (rules.sites && rules.sites[site.key]) || {};  // 這個網站的文字規則（site_rules.json）
   const S = SITES[site.key] || {};                         // 這個網站的程式碼（sites/<網站>.js）
   let loginRe = null;
@@ -244,7 +288,9 @@ async function readSite(site, rules) {
   if (!urlAllowed(site.url || "")) {
     return { key: site.key, url: site.url, error: "這個網址不在擴充功能可以讀取的網站裡（只能讀 manifest.json 列出的網站）" };
   }
+  if (job && job.cancelled) return { key: site.key, url: site.url, error: job.cancelled };
   const tab = await chrome.tabs.create({ url: site.url, active: false });
+  if (job) job.tabs.add(tab.id);
   let fgRelease = null;
   try {
     await waitLoaded(tab.id, 45000);
@@ -261,7 +307,7 @@ async function readSite(site, rules) {
           key: site.key, url: site.url, final_url: info.url || site.url, title: info.title || "",
           text: r.text, extra_text: "",
           click_log: "v" + chrome.runtime.getManifest().version + " 用用量 API 直接讀到 " + S.usage.name,
-          rules_version: rules.version,
+          rules_version: rules.version, rules_problem: rules._problem || "",
         };
       }
       preLog.push(S.usage.name + " API 讀取失敗（" + String(r.error).slice(0, 80) + "），改讀畫面");
@@ -284,6 +330,7 @@ async function readSite(site, rules) {
     const plan = !mustRe ? ["bg"] : R.bg_reload_first ? ["bg", "bg-reload", "fg"] : ["bg", "fg", "fg-reload"];
     const WAIT = { bg: 12000, "bg-reload": 20000, fg: 15000, "fg-reload": 30000 };
     for (let attempt = 0; attempt < plan.length; attempt++) {
+    if (job && job.cancelled) break;
     const step = plan[attempt];
     if (step === "bg-reload") {
       loadLog.push("背景分頁還沒出現用量（" + (page ? page.text.replace(/\s+/g, " ").slice(0, 40) : "沒有文字") + "…），在背景重新載入");
@@ -314,7 +361,7 @@ async function readSite(site, rules) {
     let stable = 0;
     const end = Date.now() + (mustRe ? (step === "bg" && !R.strict ? 10000 : WAIT[step]) : 30000);
     const expectUntil = Date.now() + 12000;
-    while (Date.now() < end) {
+    while (Date.now() < end && !(job && job.cancelled)) {
       try {
         page = await grab(tab.id, !!mustRe);
         lastErr = "";
@@ -473,10 +520,11 @@ async function readSite(site, rules) {
       text: (page.text || "").slice(0, 200000),
       extra_text: extra.slice(0, 50000),
       click_log: clickLog.length ? "v" + chrome.runtime.getManifest().version + " " + clickLog.join("；") : "",
-      rules_version: rules.version,
+      rules_version: rules.version, rules_problem: rules._problem || "",
     };
   } finally {
     if (fgRelease) fgRelease();
+    if (job) job.tabs.delete(tab.id);
     chrome.tabs.remove(tab.id).catch(() => {});
   }
 }

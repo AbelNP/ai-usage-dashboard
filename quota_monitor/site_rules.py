@@ -44,6 +44,10 @@ def _version_tuple(v: str) -> tuple:
     return tuple(int(x) for x in re.findall(r"\d+", str(v))[:3])
 
 
+# 擴充功能（JavaScript）不支援、或意思不同的 Python 正規表示式寫法：規則會同時給兩邊用，這些一律不收
+_PY_ONLY_REGEX = re.compile(r"\(\?P[<=]|\(\?#|\(\?[aiLmsux-]+[):]|\(\?>|\\[AZz]|[*+?}][+]")
+
+
 def _check_regex(where: str, pattern) -> None:
     if not isinstance(pattern, str) or len(pattern) > MAX_PATTERN:
         raise ValueError(f"{where} 必須是 {MAX_PATTERN} 字以內的文字")
@@ -51,6 +55,8 @@ def _check_regex(where: str, pattern) -> None:
         re.compile(pattern, re.I)
     except re.error as exc:
         raise ValueError(f"{where} 不是正確的正規表示式：{exc}") from exc
+    if _PY_ONLY_REGEX.search(pattern):
+        raise ValueError(f"{where} 用了擴充功能（JavaScript）不支援的寫法（例如 (?P<名稱>…)、(?i)、\\A、\\Z）")
 
 
 def validate(data) -> dict:
@@ -59,11 +65,11 @@ def validate(data) -> dict:
         raise ValueError("規則檔不是 JSON 物件")
     if data.get("format") != FORMAT:
         raise ValueError(f"規則檔格式 {data.get('format')!r} 不是這個版本的程式能用的（需要 {FORMAT}）")
-    if not isinstance(data.get("version"), int) or data["version"] < 0:
+    if not isinstance(data.get("version"), int) or isinstance(data["version"], bool) or data["version"] < 0:
         raise ValueError("version 必須是整數")
     if data.get("min_app") and _version_tuple(data["min_app"]) > _version_tuple(__version__):
         raise ValueError(f"這份規則需要 {data['min_app']} 以上的程式（目前 {__version__}），請先更新程式")
-    if "login_url" in data:
+    if data.get("login_url") is not None:
         _check_regex("login_url", data["login_url"])
     diag = data.get("diagnose", {})
     if not isinstance(diag, dict):
@@ -77,10 +83,10 @@ def validate(data) -> dict:
         if not isinstance(s, dict):
             raise ValueError(f"sites.{key} 必須是物件")
         for k in SITE_REGEX_KEYS:
-            if k in s:
+            if s.get(k) is not None:
                 _check_regex(f"sites.{key}.{k}", s[k])
         for k in SITE_FLAG_KEYS:
-            if k in s and not isinstance(s[k], bool):
+            if s.get(k) is not None and not isinstance(s[k], bool):
                 raise ValueError(f"sites.{key}.{k} 必須是 true／false")
         steps = s.get("click_steps")
         if steps is not None:
@@ -90,7 +96,7 @@ def validate(data) -> dict:
                 if not isinstance(st, dict) or not (st.get("label") or st.get("text")):
                     raise ValueError(f"sites.{key}.click_steps[{i}] 要有 label 或 text")
                 for k in ("label", "text", "icon"):
-                    if k in st:
+                    if st.get(k) is not None:
                         _check_regex(f"sites.{key}.click_steps[{i}].{k}", st[k])
         hover = s.get("hover")
         if hover is not None:

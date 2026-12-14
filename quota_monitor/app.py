@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from tkinter import messagebox, ttk
 
 from . import __version__
-from . import (agy_cli, config, diagnose, ext_bridge, help_text, links, ranking, site_rules, updater,
+from . import (agy_cli, config, diagnose, ext_bridge, help_text, links, pipeline, ranking, site_rules, updater,
                web_cache, web_reader)
 from .sites import CATEGORIES as SITE_CATEGORIES
 from .providers import PROVIDERS
@@ -1009,56 +1009,12 @@ class App(tk.Tk):
                 self.pending.discard(key)
             self.cards[key].show_result(res)
         elif kind == "web":
-            # 先用網站專屬解析，再套用設定（每週重設、每月點數…）：反過來的話，設定的換算會被解析結果蓋掉
-            parsed = web_reader.apply_site_parser(res, key)
-            wr = self.settings["web"].get("weekly_reset", {}).get(key)
-            if wr and wr.get("time"):
-                try:
-                    web_reader.apply_weekly_reset(res, int(wr.get("weekday", 0)), wr["time"])
-                except (ValueError, TypeError):
-                    pass  # 設定格式不對就照網頁原樣顯示
-            total = self.settings["web"].get("credit_totals", {}).get(key)
-            if total:
-                try:
-                    daily = self.settings["web"].get("credit_daily", {}).get(key) or 0
-                    web_reader.apply_credit_total(res, float(total), float(daily))
-                except (ValueError, TypeError):
-                    pass
-            mr = self.settings["web"].get("monthly_reset", {}).get(key)
-            if mr and mr.get("day") and mr.get("time"):
-                try:
-                    web_reader.apply_monthly_reset(res, int(mr["day"]), mr["time"])
-                except (ValueError, TypeError):
-                    pass
+            # 和 aiud 共用同一份後處理（pipeline.py）：解析 → 套用設定 → 方案 → 診斷 → 快取
+            lead = ""
             if key == "antigravity" and self.agy_fail_reason and not res.raw.get("source"):
-                res.notes.insert(0, f"agy 指令讀取失敗（{self.agy_fail_reason}），改用瀏覽器讀取。")
+                lead = f"agy 指令讀取失敗（{self.agy_fail_reason}），改用瀏覽器讀取。"
                 self.agy_fail_reason = ""
-            plan = self.settings["web"]["sites"].get(key, {}).get("plan", "")
-            web_reader.apply_plan(res, key, plan)
-            web_reader.apply_offers(res, key)
-            web_reader.apply_free_resets(res)
-            res.raw["provenance"] = web_cache.describe(res, key, self._web_mode(), parsed)
-            # 卡片下方已經寫出來源和可靠度：不再重複「從頁面文字自動擷取」
-            res.notes = [n for n in res.notes if "從頁面文字自動擷取" not in n]
-            diag = diagnose.diagnose(res, key, site_rules.load(), self._web_mode())
-            if diag:
-                res.raw["diagnosis"] = diag
-                # 診斷已經說明原因：拿掉籠統的「找不到額度相關的文字…」
-                res.notes = [n for n in res.notes if "找不到額度相關的文字" not in n]
-            if web_cache.is_good(res):
-                problem = web_cache.save(key, res)
-                if problem:
-                    res.notes.append(problem + "（這次的數字照常顯示，但下次讀不到時沒有備用資料）")
-            elif res.errors or not res.metrics:
-                # 這次讀不到：改顯示上次成功的數字，明確標成 Stale
-                reason = (res.errors or res.notes or ["讀不到用量"])[0]
-                stale = web_cache.cached_result(key, why=f"這次讀取失敗（{reason[:60]}）。")
-                if stale is not None:
-                    stale.errors = list(res.errors)
-                    stale.raw["last_attempt"] = res.raw
-                    if diag:
-                        stale.raw["diagnosis"] = diag
-                    res = stale
+            res = pipeline.finish_web_result(res, key, self.settings, lead_note=lead)
             self.web_cards[key].show_result(res)
             self._update_ranking_hint()
             self._update_deadline_bar()

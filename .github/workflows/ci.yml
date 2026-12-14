@@ -1,0 +1,57 @@
+# 每次推送、每個 Pull Request 都跑：
+#   • 全部測試，包含用真的 Chromium 載入擴充功能的整合測試（Linux，虛擬螢幕 xvfb）
+#   • 在 Windows 上打包 exe，並執行打包後的自我檢查（--selftest），確認 exe 開得起來
+# Release（release.yml）也會先呼叫這裡的測試。不需要任何密碼或金鑰。
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_call:
+    inputs:
+      windows:
+        description: 是否也在 Windows 打包並檢查 exe（yes／no）
+        type: string
+        default: "yes"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: 安裝測試用的 Chromium 和虛擬螢幕
+        run: |
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y xvfb
+          echo "TEST_CHROMIUM_PATH=$(python -c 'from playwright.sync_api import sync_playwright as s; p = s().start(); print(p.chromium.executable_path); p.stop()')" >> "$GITHUB_ENV"
+      - name: 執行全部測試（含瀏覽器整合測試）
+        env:
+          NO_PROXY: 127.0.0.1
+          no_proxy: 127.0.0.1
+        run: xvfb-run -a python -m unittest discover -v tests
+
+  windows-exe:
+    # 一般推送時沒有 inputs（是空值）也要跑；Release 呼叫時傳 no，因為 Release 自己會打包並檢查
+    if: ${{ inputs.windows != 'no' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pyinstaller
+      - name: 打包 exe
+        run: python tools/build_exe.py --cli
+      - name: 檢查打包好的 exe
+        shell: pwsh
+        run: ./tools/smoke_test.ps1

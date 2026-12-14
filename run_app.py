@@ -42,6 +42,7 @@ def selftest(out_path: str) -> None:
         settings = config.load_settings()
         for ps in settings["providers"].values():
             ps["enabled"] = False
+        settings["check_updates"] = False  # 不連網檢查新版本
         config.save_settings(settings)
         app = App()
         app.after(2000, app.destroy)

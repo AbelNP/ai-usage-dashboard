@@ -2,6 +2,15 @@
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pad2 = (n) => String(n).padStart(2, "0");
 
+// 等一件事最多 ms 毫秒：網頁裡的 API 一直沒回應時，不要讓整次讀取卡住
+function withTimeout(promise, ms, what) {
+  let timer;
+  const limit = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(what + "超過 " + Math.round(ms / 1000) + " 秒沒有回應")), ms);
+  });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+
 // 重設時間（Unix 秒）→「下午5:32」或「12月11日 下午5:32」（本機時間）
 function fmtResetTime(sec) {
   const d = new Date(sec * 1000);

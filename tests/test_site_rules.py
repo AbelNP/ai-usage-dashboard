@@ -11,6 +11,41 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from quota_monitor import site_rules  # noqa: E402
 
 
+def _variants(base: dict) -> list[tuple[str, dict]]:
+    """拿內建規則改出各種對的、錯的版本：程式（Python）和擴充功能（JavaScript）的檢查結果要一樣。"""
+    import copy
+
+    def edit(fn):
+        d = copy.deepcopy(base)
+        fn(d)
+        return d
+
+    claude = lambda d: d["sites"].setdefault("claude", {})  # noqa: E731
+    return [
+        ("內建規則", base),
+        ("click_steps: null", edit(lambda d: claude(d).update(click_steps=None))),
+        ("hover: null", edit(lambda d: claude(d).update(hover=None))),
+        ("must: null", edit(lambda d: claude(d).update(must=None))),
+        ("login_url: null", edit(lambda d: d.update(login_url=None))),
+        ("沒有步驟", edit(lambda d: claude(d).update(click_steps=[]))),
+        ("5 個步驟", edit(lambda d: claude(d).update(click_steps=[{"text": "a"}] * 5))),
+        ("步驟沒有 label/text", edit(lambda d: claude(d).update(click_steps=[{"icon": "x"}]))),
+        ("步驟不是物件", edit(lambda d: claude(d).update(click_steps=["a"]))),
+        ("壞掉的正規表示式", edit(lambda d: claude(d).update(must="("))),
+        ("Python 專用的命名群組", edit(lambda d: claude(d).update(must="(?P<n>a)"))),
+        ("Python 專用的行內旗標", edit(lambda d: claude(d).update(must="(?i)usage"))),
+        ("Python 專用的 \\Z", edit(lambda d: claude(d).update(must="usage\\Z"))),
+        ("JS 專用的命名群組", edit(lambda d: claude(d).update(must="(?<n>a)"))),
+        ("太長", edit(lambda d: claude(d).update(must="a" * 601))),
+        ("開關不是 true/false", edit(lambda d: claude(d).update(strict="yes"))),
+        ("version 是小數", edit(lambda d: d.update(version=1.5))),
+        ("version 是負數", edit(lambda d: d.update(version=-1))),
+        ("hover 少了 wait", edit(lambda d: claude(d).update(hover={"label": "x"}))),
+        ("hover 正確", edit(lambda d: claude(d).update(hover={"label": "x", "wait": "y"}))),
+        ("sites 是陣列", edit(lambda d: d.update(sites=[]))),
+    ]
+
+
 class SiteRulesTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -76,3 +111,24 @@ class SiteRulesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    @unittest.skipUnless(__import__("shutil").which("node"), "沒有 node")
+    def test_python_and_extension_agree(self):
+        """同一份規則，程式和擴充功能要同樣接受或同樣拒絕（以前 click_steps: null 程式收、擴充功能整份拒絕）。"""
+        import subprocess
+
+        cases = _variants(self.bundled())
+        js = (site_rules.bundled_path().parent / "lib" / "rules.js").read_text(encoding="utf-8")
+        script = js + "\nconst cases = JSON.parse(require('fs').readFileSync(0, 'utf8'));\n" \
+                      "process.stdout.write(JSON.stringify(cases.map((c) => rulesProblem(c))));"
+        out = subprocess.run(["node", "-e", script], input=json.dumps([c for _n, c in cases]),
+                             capture_output=True, text=True, timeout=30, check=True).stdout
+        js_problems = json.loads(out)
+        for (name, data), js_problem in zip(cases, js_problems):
+            try:
+                site_rules.validate(data)
+                py_ok = True
+            except ValueError:
+                py_ok = False
+            self.assertEqual(py_ok, js_problem == "", f"{name}：Python {'收' if py_ok else '拒'}、JS「{js_problem}」")
+        self.assertEqual(js_problems[0], "")  # 內建規則兩邊都收

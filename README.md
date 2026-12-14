@@ -145,7 +145,10 @@ API quotas can refresh automatically every 5 / 15 / 30 / 60 minutes.
 
 **Easiest: download the exe.** Get `AIUsageDashboard.exe` from this repository's
 [Releases](https://github.com/AbelNP/ai-usage-dashboard/releases/latest); no Python needed. GitHub Actions builds it
-from the public source code, and `SHA256SUMS.txt` on the same page lets you verify the file. The exe is not code-signed,
+from the public source code, and `SHA256SUMS.txt` on the same page lets you verify the file. Because the checksum file sits
+in the same Release as the exe, each exe also has a GitHub build provenance attestation, which shows it was built by this
+repository's Actions from that tag; with the GitHub CLI, run
+`gh attestation verify AIUsageDashboard.exe -R AbelNP/ai-usage-dashboard`. The exe is not code-signed,
 so Windows SmartScreen may warn on first run: choose *More info → Run anyway*. On start-up (at most once a day) the app
 checks for a newer release and only shows a notice; it never downloads or installs anything. You can turn this off in Settings.
 
@@ -167,7 +170,9 @@ Double-click `build.bat`. The executable is written to `dist\AIUsageDashboard.ex
 
 1. Bump `__version__` in `quota_monitor/__init__.py` (for example `1.41.0`), commit and push to `main`.
 2. Create and push the matching tag: `git tag v1.41.0`, then `git push origin v1.41.0`.
-3. GitHub Actions (`.github/workflows/release.yml`) runs the tests, checks that the tag matches `__version__`, builds on Windows and publishes a Release with the exe and `SHA256SUMS.txt`. No secrets are needed.
+3. GitHub Actions (`.github/workflows/release.yml`) checks that the tag matches `__version__`, runs all tests (including the browser integration tests), builds on Windows, starts the built exe once (`tools/smoke_test.ps1`), records a build provenance attestation and publishes a Release with the exe and `SHA256SUMS.txt`. No secrets are needed.
+
+Every push and pull request also runs `.github/workflows/ci.yml`: all tests, including the extension tests in a real Chromium, plus a Windows build that is started once to check that it opens.
 
 To try a build without publishing, open Actions → *Release* → *Run workflow*; the exe is attached to that run as an artifact for 7 days.
 

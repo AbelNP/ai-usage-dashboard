@@ -503,7 +503,7 @@ class RealUsageApiTests(unittest.TestCase):
         results = self._read(False)
         for key, res in results.items():
             log = res.raw.get("click_log", "")
-            self.assertIn("API 讀取失敗", log, (key, log))
+            self.assertIn("API 讀取失敗", log, (key, log, res.errors, res.notes[:2]))
             self.assertIn("改讀畫面", log, key)
             self.assertNotIn("【用量 API】", res.raw.get("page_text", ""), key)
             self.assertIn(key, res.raw.get("page_text", ""))  # 照原本的方式讀到畫面文字
