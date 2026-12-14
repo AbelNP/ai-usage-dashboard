@@ -138,6 +138,12 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 雙擊 `build.bat`，完成後執行檔在 `dist\AIUsageDashboard.exe`，可以複製到沒有安裝 Python 的電腦使用。
 打包參數寫在 `tools/build_exe.py`，`build.bat` 和 GitHub Actions 共用同一份。
 
+### 指令列版 aiud（CLI）
+
+`aiud.exe` 在命令列查額度，例如 `aiud status`、`aiud read claude`、`aiud recommend`，每個指令都可加 `--json`，
+也附 Claude Code skill（`skill/ai-usage`）。和視窗版共用設定、快取和金鑰。
+Releases 頁面有打包好的 `aiud.exe`；自己打包請雙擊 `build_cli.bat`。說明見 [CLI.md](CLI.md)。
+
 ### 發佈新版（維護者）
 
 1. 修改 `quota_monitor/__init__.py` 的 `__version__`，例如 `1.41.0`，commit 並推上 `main`。

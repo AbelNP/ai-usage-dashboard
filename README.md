@@ -145,6 +145,10 @@ From source:
 
 Double-click `build.bat`. The executable is written to `dist\AIUsageDashboard.exe` and runs on PCs without Python. If you are upgrading from an older version, delete `.venv` first. The PyInstaller options live in `tools/build_exe.py`, shared by `build.bat` and GitHub Actions.
 
+### Command-line version (aiud)
+
+`aiud.exe` reads the same data from a terminal: `aiud status`, `aiud read claude`, `aiud recommend`, each with `--json`, plus a Claude Code skill in `skill/ai-usage`. It shares settings, cache and keys with the window app. Releases include a built `aiud.exe`; to build it yourself run `build_cli.bat`. See [CLI.md](CLI.md) (Traditional Chinese).
+
 ### Releasing (maintainers)
 
 1. Bump `__version__` in `quota_monitor/__init__.py` (for example `1.41.0`), commit and push to `main`.
