@@ -1555,6 +1555,12 @@ class App(tk.Tk):
 
     def _update_checked(self, manual: bool, res) -> None:
         import time
+        if isinstance(res, updater.NoReleaseYet):
+            self.settings["last_update_check"] = int(time.time())
+            config.save_settings(self.settings)
+            if manual:
+                messagebox.showinfo("檢查新版本", f"GitHub 上還沒有正式版（目前 v{__version__}）。", parent=self)
+            return
         if isinstance(res, Exception):
             if manual:
                 messagebox.showerror("檢查新版本", "無法連到 GitHub 檢查新版本：\n" + describe_error(res), parent=self)
