@@ -46,6 +46,12 @@ class DiagnoseTest(unittest.TestCase):
         self.assertEqual(d["kind"], "bot")
         self.assertIn("驗證", d["fix"])
         self.assertEqual(self.kind(page("請確認您是真人\n" + SIDEBAR)), "bot")
+        # Cloudflare Turnstile 的中文頁（Grok 遇到過）
+        cf = page("grok.com\n正在執行安全驗證\n此網站使用安全服務抵禦惡意機器人。當網站驗證並確認您不是機器人時，便會顯示此頁面。",
+                  "https://grok.com/")
+        self.assertEqual(self.kind(cf), "bot")
+        self.assertEqual(self.kind(page("grok.com\nPerforming security verification\nThis website uses a security "
+                                        "service to protect against malicious bots.", "https://grok.com/")), "bot")
 
     def test_selector(self):
         d = diagnose.diagnose(page(SIDEBAR, log="v1.16.0 齒輪：找不到（畫面上有：x）"), "notebook", RULES)

@@ -425,6 +425,10 @@ class ExtractTests(unittest.TestCase):
         m = res.metrics[0]
         self.assertEqual((m.label, m.value), ("下次重設", "12/11（五）01:13"))
         self.assertEqual(m.hint, "還有 1 天 20 小時")
+        # 什麼都沒讀到（人機驗證頁）：不要只靠設定補一行「下次重設」，否則會被當成讀取成功
+        empty = ProviderResult("Grok", notes=["頁面上找不到額度相關的文字"])
+        web_reader.apply_weekly_reset(empty, 4, "01:13", now)
+        self.assertEqual(empty.metrics, [])
 
     def test_credit_total(self):
         from quota_monitor.providers.base import ProviderResult

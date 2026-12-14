@@ -1,12 +1,12 @@
 {
   "format": 1,
-  "version": 5,
+  "version": 6,
   "updated": "2026-12-12",
   "about": "AI Usage Dashboard 網站規則：讀取時要等哪些字、要點哪些選單、怎麼判斷未登入或被人機驗證擋住。只有文字比對規則（正規表示式），不含程式碼。網站改版時可以只更新這個檔案（程式內「🛠 網站規則」→「檢查更新」），不用改程式。",
   "login_url": "/(login|signin|sign-in|sign_in|auth)\\b|accounts\\.google\\.com|i/flow/login",
   "diagnose": {
     "login_text": "^(登入|登录|log ?in|sign ?in|sign ?up|註冊|注册)$|continue with (google|apple|email)|使用 google 繼續|以 google 繼續|使用 google 帳戶登入|welcome back|歡迎回來|輸入你的電子郵件|enter your email",
-    "bot_text": "just a moment|verify (you are|you're) (a )?human|checking (your|if the site connection is) (browser|secure)|attention required|cloudflare|cf-chl|captcha|recaptcha|hcaptcha|are you a robot|unusual traffic|異常流量|异常流量|確認您是真人|确认您是真人|驗證您是人類|人機驗證|人机验证|請稍候.*檢查|access denied|request blocked|too many requests|速率限制"
+    "bot_text": "just a moment|verify (you are|you're) (a )?human|checking (your|if the site connection is) (browser|secure)|attention required|cloudflare|cf-chl|captcha|recaptcha|hcaptcha|are you a robot|unusual traffic|異常流量|异常流量|確認您是真人|确认您是真人|驗證您是人類|人機驗證|人机验证|請稍候.*檢查|access denied|request blocked|too many requests|速率限制|正在執行安全驗證|正在执行安全验证|抵禦惡意機器人|抵御恶意机器人|確認您不是機器人|确认您不是机器人|performing security verification|verif(y|ies) (that )?you are not a bot|protect itself from malicious bots"
   },
   "sites": {
     "claude": {
