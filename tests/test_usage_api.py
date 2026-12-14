@@ -164,6 +164,20 @@ class MuseCodeNoSubscriptionTests(unittest.TestCase):
         self.assertIsNone(diagnose.diagnose(res, "muse_code", site_rules.load()))
         self.assertEqual(diagnose.health(res, True), "ok")
         self.assertFalse(any("找不到額度" in n for n in res.notes))
+        self.assertEqual(res.metrics[1].value, "$0.00")
+
+    def test_spend_after_dismissing_banner(self):
+        from quota_monitor import diagnose, site_rules
+        text = ("Skip to content\nModel API\nDashboard\nUsage\nUsage\nNew usage can take up to an hour to appear.\n"
+                "Date range\nDec 8 – 14, 2026\nNT$0\nSpend\n12月8日\n0\n1\nInput tokens")
+        res = web_reader.result_from_text("Muse Code", "u", "https://dev.meta.ai/usage", text,
+                                          web_reader.LOGIN_HINT_EXTENSION)
+        web_reader.apply_site_parser(res, "muse_code")
+        web_reader.apply_plan(res, "muse_code")
+        self.assertEqual([(m.label, m.value, m.hint) for m in res.metrics],
+                         [("方案", "未訂閱", ""), ("API 花費", "NT$0", "Dec 8 – 14, 2026")])
+        self.assertIsNone(diagnose.diagnose(res, "muse_code", site_rules.load()))
+        self.assertFalse(any("找不到額度" in n for n in res.notes))
 
 
 class KlingPageTests(unittest.TestCase):
