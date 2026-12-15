@@ -47,7 +47,9 @@ Chrome 136 起，為了安全，不允許外部程式直接控制你平常使用
     快取只存卡片上的數字，不存頁面文字：%APPDATA%\\AIQuotaMonitor\\web_cache.json
   • Grok（grok.com/dashboard）：每週額度、各產品細項（例如 Grok Bot），以及右邊的加購用量（本月）和預付點數餘額。
   • Claude 的用量在設定視窗（claude.ai/new#settings/usage）；
-    「由我們為您負擔的使用量」裡的 Claude Duet 額度（已使用 US$0 / US$500、每週重設）也會列出。
+    「由我們為您負擔的使用量」裡的 Claude Duet 額度（已使用 US$9.88 / US$500、每週重設）也會列出；
+    設定頁最上面的「照目前的速度，您的額度…就會用完」提醒，會以 ⚠ 顯示在卡片下方。
+    Claude 新增、本程式還不認得的限制會顯示成「其他限制」，按「⋯ 詳細」可看到它的代號。
   • Claude、ChatGPT、Cursor、Muse、Muse Code 先直接呼叫網站自己的用量 API（在網頁裡、沿用登入），
     不用等畫面、不用點選單，卡片來源會寫「Chrome → 網站用量 API」、可靠度高。API 讀不到才改讀畫面，
     卡片的「自動處理紀錄」會寫「… API 讀取失敗（原因），改讀畫面」。

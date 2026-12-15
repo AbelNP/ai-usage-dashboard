@@ -550,6 +550,41 @@ def parse_offers(text: str) -> list[Metric]:
     return out
 
 
+# Claude 設定頁最上面的提醒：「請注意。照目前的速度，您的額度星期六上午就會用完，撐不到星期一重設。」
+PACE_RE = re.compile(r"(照目前的速度|按照目前的速度|按目前的速度|依目前的速度|以目前的速度|"
+                     r"at (?:your|this|the) current (?:pace|rate)|at this rate)", re.I)
+PACE_PREFIX_RE = re.compile(r"^(?:請注意|注意|heads up|note)\s*[。.:：,，!！]\s*", re.I)
+
+
+def apply_page_extras(res: ProviderResult, key: str) -> None:
+    """用量 API 沒有、設定頁上才有的資料（Claude）：Duet 的金額與重設時間、「照目前的速度…」提醒、完整重設。
+
+    擴充功能用 API 讀到之後，另外把設定頁的文字放在 extra_text；沒有就什麼都不做（只顯示 API 的資料）。
+    """
+    extra = res.raw.get("extra_text", "")
+    if key != "claude" or not extra or (res.errors and not res.metrics):
+        return
+    if api_block_lines(res.raw.get("page_text", "")) is None:
+        return  # 這次是讀畫面：整頁已經解析過了
+    from .sites.claude import parse_claude  # 避免循環匯入
+    # 金額額度（例如「Claude Duet 額度／週一上午9:00 重設／已使用 US$9.88 / US$500」）：
+    # 取代 API 只有百分比的那一列，名稱一樣才取代；Duet 沒有對應的列時補在後面
+    for m in (x for x in parse_claude(extra) if "$" in x.value):
+        base = m.label.replace("（已使用）", "")
+        idx = next((i for i, x in enumerate(res.metrics) if x.label.startswith(base)), None)
+        if idx is not None:
+            res.metrics[idx] = m
+        elif "duet" in base.lower():
+            res.metrics.append(m)
+    for line in _text_lines(extra):
+        if PACE_RE.search(line) and len(line) <= 160:
+            res.notes.insert(0, "⚠ " + PACE_PREFIX_RE.sub("", line))
+            break
+    # 「完整重設（免費重設）」也只在設定頁上：接到 page_text 後面，讓 apply_free_resets 讀得到
+    if parse_free_resets(extra)[0] is not None:
+        res.raw["page_text"] = (res.raw.get("page_text", "") + "\n" + extra)[:40_000]
+
+
 def apply_offers(res: ProviderResult, key: str) -> None:
     """有讀到滑鼠停留選單（extra_text）時，把優惠清單加在卡片最後面。"""
     if key != "higgsfield" or (res.errors and not res.metrics):

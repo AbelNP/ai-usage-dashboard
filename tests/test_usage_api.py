@@ -24,6 +24,24 @@ from quota_monitor import web_cache, web_reader  # noqa: E402
 from quota_monitor.providers import PROVIDERS, poe_provider  # noqa: E402
 from quota_monitor.sites.github_copilot import parse_github_copilot  # noqa: E402
 
+# Claude 設定 → 使用量的畫面文字（數字是假的）：API 讀到後，擴充功能另外送回這段
+CLAUDE_SETTINGS_TEXT = """您的使用量
+Pro
+請注意。照目前的速度，您的額度星期六上午就會用完，撐不到星期一重設。
+升級方案
+購買使用量額度
+目前工作階段
+於 上午9:50 重設
+22%
+本週
+星期一上午9:00 重設
+20%
+由我們為您負擔的使用量
+此使用量來自優惠額度，因此不計入您的 5 小時或每週上限。
+Claude Duet 額度
+週一上午9:00 重設
+已使用 US$9.88 / US$500"""
+
 BLOCK = """【用量 API】
 Claude Max 5x
 百分比｜5 小時工作階段｜37｜2026-12-13T06:08:00Z
@@ -90,6 +108,39 @@ class ApiBlockTests(unittest.TestCase):
         res.raw["click_log"] = "v1.17.0 用用量 API 直接讀到 Claude 用量 API"
         prov = web_cache.describe(res, "claude", "extension", True)
         self.assertEqual(prov, {"source": "Chrome → 網站用量 API", "level": "high"})
+
+    def test_claude_page_extras(self):
+        # 擴充功能用 API 讀到後，另外送回設定頁的文字：Duet 金額、速度提醒（數字都是假的）
+        block = ("【用量 API】\nClaude Pro\n百分比｜5 小時工作階段｜22｜2026-12-15T01:50:00Z\n"
+                 "百分比｜每週（所有模型）｜20｜2026-12-21T01:00:00Z\n百分比｜Claude Duet 額度｜1.98｜\n"
+                 "百分比｜其他限制｜7｜\n【/用量 API】\n不認得的用量代號（顯示為「其他限制」）：zz_test")
+        res = web_reader.result_from_text("Claude 訂閱", "u", "https://claude.ai/new", block,
+                                          web_reader.LOGIN_HINT_EXTENSION)
+        res.raw["extra_text"] = CLAUDE_SETTINGS_TEXT
+        web_reader.apply_site_parser(res, "claude")
+        web_reader.apply_plan(res, "claude")
+        web_reader.apply_page_extras(res, "claude")
+        web_reader.apply_free_resets(res)
+        rows = [(m.label, m.value) for m in res.metrics]
+        self.assertEqual(rows, [("方案", "Claude Pro"), ("5 小時工作階段（已使用）", "22%"),
+                                ("每週（所有模型，已使用）", "20%"), ("Claude Duet 額度（已使用）", "US$9.88 / US$500"),
+                                ("其他限制（已使用）", "7%")])
+        duet = res.metrics[3]
+        self.assertAlmostEqual(duet.ratio, 9.88 / 500)
+        self.assertIn("重設", duet.hint)
+        self.assertEqual(res.notes[0], "⚠ 照目前的速度，您的額度星期六上午就會用完，撐不到星期一重設。")
+        self.assertIn("zz_test", res.raw["page_text"])  # 不認得的代號：按「詳細」看得到
+
+    def test_claude_page_extras_only_for_api_reads(self):
+        # 沒有設定頁文字、或這次本來就是讀畫面：不動
+        res = web_reader.result_from_text("Claude 訂閱", "u", "https://claude.ai/new", BLOCK,
+                                          web_reader.LOGIN_HINT_EXTENSION)
+        before = [(m.label, m.value) for m in res.metrics]
+        web_reader.apply_page_extras(res, "claude")
+        self.assertEqual([(m.label, m.value) for m in res.metrics], before)
+        res.raw["extra_text"] = CLAUDE_SETTINGS_TEXT
+        web_reader.apply_page_extras(res, "chatgpt")
+        self.assertEqual(res.notes, [])
 
     def test_reset_hint_is_understood_by_ranking(self):
         from quota_monitor import ranking
@@ -284,6 +335,8 @@ CLAUDE_USAGE = {
     "seven_day": {"utilization": 12, "resets_at": "2026-12-16T01:00:00Z"},
     "seven_day_opus": None,
     "seven_day_sonnet": {"utilization": 5, "resets_at": "2026-12-16T01:00:00Z"},
+    "maple_sundial": {"utilization": 1.98, "resets_at": None},  # Claude Duet 額度
+    "zz_new_limit": {"utilization": 7, "resets_at": None},      # 不認得的代號
     "extra_usage": {"is_enabled": True, "monthly_limit": 5000, "used_credits": 320, "currency": "USD"},
 }
 WHAM_USAGE = {
@@ -330,6 +383,8 @@ DREAMINA_PAGE = ("<html><head><title>jm-dreamina-page</title></head><body>dreami
                  "<script>fetch('/commerce/v1/benefits/user_credit?aid=513695',{method:'POST',"
                  "headers:{'appid':'513695','Content-Type':'application/json'},body:'{}'})</script></body></html>")
 PAGE = "<html><head><title>{t}</title></head><body><h1>{t}</h1><p>畫面上沒有用量數字</p></body></html>"
+CLAUDE_PAGE = ("<html><head><title>Claude</title></head><body><h1>claude-page</h1>"
+               + "".join(f"<div>{line}</div>" for line in CLAUDE_SETTINGS_TEXT.splitlines()) + "</body></html>")
 
 
 class UsageApiHandler(BaseHTTPRequestHandler):
@@ -348,7 +403,9 @@ class UsageApiHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urlparse(self.path)
-        if u.path in ("/claude-page", "/chatgpt-page", "/cursor-page", "/muse_code-page", "/jimeng-page", "/kling-page"):
+        if u.path == "/claude-page":
+            return self._send(200, CLAUDE_PAGE, "text/html")
+        if u.path in ("/chatgpt-page", "/cursor-page", "/muse_code-page", "/jimeng-page", "/kling-page"):
             return self._send(200, PAGE.format(t=u.path.strip("/")), "text/html")
         if u.path == "/jm-dreamina-page":
             return self._send(200, DREAMINA_PAGE, "text/html")
@@ -451,12 +508,16 @@ class RealUsageApiTests(unittest.TestCase):
                 self.assertNotIn(secret, text, key)  # token、帳號、組織名稱都不回傳
             web_reader.apply_site_parser(res, key)
             web_reader.apply_plan(res, key)
+            web_reader.apply_page_extras(res, key)
             web_reader.apply_free_resets(res)
 
         claude = [(m.label, m.value) for m in results["claude"].metrics]
-        self.assertEqual(claude[:5], [("方案", "Claude Max 5x"), ("5 小時工作階段（已使用）", "37%"),
+        self.assertEqual(claude[:7], [("方案", "Claude Max 5x"), ("5 小時工作階段（已使用）", "37%"),
                                       ("每週（所有模型，已使用）", "12%"), ("每週（Sonnet，已使用）", "5%"),
-                                      ("額外用量（已使用）", "US$3.20 / US$50")])
+                                      ("Claude Duet 額度（已使用）", "US$9.88 / US$500"),
+                                      ("其他限制（已使用）", "7%"), ("額外用量（已使用）", "US$3.20 / US$50")])
+        self.assertTrue(results["claude"].notes[0].startswith("⚠ 照目前的速度"))
+        self.assertIn("zz_new_limit", results["claude"].raw["page_text"])
         self.assertTrue(results["claude"].metrics[1].hint.endswith("重設"))
 
         chatgpt = [(m.label, m.value) for m in results["chatgpt"].metrics]

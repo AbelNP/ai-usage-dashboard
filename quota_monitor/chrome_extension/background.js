@@ -301,12 +301,31 @@ async function readSite(site, rules, job) {
       await sleep(1500);
       const r = await apiRead(tab.id, S.usage);
       if (r.text) {
+        // 有些資料 API 沒有（例如 Claude Duet 的金額、「照目前的速度…」提醒）：再等一下畫面，讀到就一起送回
+        let pageText = "";
+        let pageLog = "";
+        if (S.usage.page) {
+          const wantRe = new RegExp(S.usage.page.want, "i");
+          const end = Date.now() + (S.usage.page.ms || 8000);
+          while (Date.now() < end && !(job && job.cancelled)) {
+            let p = null;
+            try { p = await grab(tab.id); } catch (e) { p = null; }
+            if (p && wantRe.test(p.text || "")) {
+              await sleep(1500); // 下面幾段（例如「由我們為您負擔的使用量」）常常晚一點才出現
+              try { p = await grab(tab.id); } catch (e) { /* 用上一次讀到的 */ }
+              pageText = (p && p.text) || "";
+              break;
+            }
+            await sleep(1000);
+          }
+          pageLog = pageText ? "；另外讀到設定頁文字" : "；設定頁文字沒有出現（只顯示 API 的資料）";
+        }
         let info = {};
         try { info = await chrome.tabs.get(tab.id); } catch (e) { /* 分頁已關閉 */ }
         return {
           key: site.key, url: site.url, final_url: info.url || site.url, title: info.title || "",
-          text: r.text, extra_text: "",
-          click_log: "v" + chrome.runtime.getManifest().version + " 用用量 API 直接讀到 " + S.usage.name,
+          text: r.text, extra_text: pageText.slice(0, 50000),
+          click_log: "v" + chrome.runtime.getManifest().version + " 用用量 API 直接讀到 " + S.usage.name + pageLog,
           rules_version: rules.version, rules_problem: rules._problem || "",
         };
       }

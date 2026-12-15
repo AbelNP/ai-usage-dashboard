@@ -49,6 +49,8 @@ const CLAUDE_WINDOW_NAMES = {
   seven_day_cowork: "每週（Cowork）",
   seven_day_routines: "每週（Routines）",
   seven_day_claude_routines: "每週（Routines）",
+  // 內部代號：設定頁「由我們為您負擔的使用量」的 Claude Duet 額度（API 只給百分比；金額和重設時間從設定頁的文字補上）
+  maple_sundial: "Claude Duet 額度",
 };
 
 function claudePlan(d) {
@@ -69,9 +71,15 @@ function formatClaudeUsage(d) {
   const seen = new Set();
   const order = Object.keys(CLAUDE_WINDOW_NAMES);
   const rank = (k) => (order.indexOf(k) < 0 ? 99 : order.indexOf(k));
+  const unknown = [];
   for (const k of Object.keys(d.windows).sort((a, b) => rank(a) - rank(b))) {
     const w = d.windows[k];
-    const name = CLAUDE_WINDOW_NAMES[k] || k;
+    // 不認得的代號（Claude 新增的限制）：卡片上寫「其他限制」，代號列在區塊後面，按「⋯ 詳細」看得到
+    let name = CLAUDE_WINDOW_NAMES[k];
+    if (!name) {
+      unknown.push(k);
+      name = "其他限制" + (unknown.length > 1 ? " " + unknown.length : "");
+    }
     if (seen.has(name)) continue;
     seen.add(name);
     rows.push(["百分比", name, w.utilization, isoTime(w.resets_at)]);
@@ -89,9 +97,14 @@ function formatClaudeUsage(d) {
     // 額外用量的金額單位是「分」（CodexBar 也是除以 100）
     rows.push(["金額", "額外用量", ex.used_credits / 100, ex.monthly_limit / 100, ex.currency || "USD", ""]);
   }
-  return apiBlock(claudePlan(d), rows);
+  const block = apiBlock(claudePlan(d), rows);
+  return block && unknown.length ? block + "\n不認得的用量代號（顯示為「其他限制」）：" + unknown.join("、") : block;
 }
 
 defineSite("claude", {
-  usage: { name: "Claude 用量 API", func: claudeUsage, format: formatClaudeUsage },
+  usage: {
+    name: "Claude 用量 API", func: claudeUsage, format: formatClaudeUsage,
+    // API 讀到之後，再等設定視窗畫出「使用量」：讀 Claude Duet 的金額與重設時間、「照目前的速度…」提醒、完整重設
+    page: { want: "目前工作階段|本週|由我們為您負擔|Current session|This week|covered by", ms: 8000 },
+  },
 });

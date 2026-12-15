@@ -3,6 +3,14 @@
 各版本改了什麼。「擴充功能」是 `quota_monitor/chrome_extension/manifest.json` 的版本：
 擴充功能版本有變時，更新程式後要到 `chrome://extensions` 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
 
+## 1.47.0（擴充功能 1.24.0）
+
+- Claude：用量 API 裡的代號 `maple_sundial` 原來是 Claude Duet 額度，改用正確名稱顯示；
+  並從設定頁補上金額和重設時間（例如「已使用 US$9.88 / US$500」，週一 09:00 重設）。v1.37 起 Duet 被顯示成代號，現在修好了。
+- Claude：設定頁的「照目前的速度，您的額度…就會用完」提醒，以 ⚠ 顯示在卡片下方。
+- Claude：「完整重設（免費重設）」在用 API 讀取時也讀得到。
+- Claude 新增、還不認得的限制顯示成「其他限制」，不再直接顯示英文代號；代號在「⋯ 詳細」裡。
+
 ## 1.46.0
 
 - `aiud --json` 的輸出最前面加上格式版本號 `"schema": 1`（說明見 `CLI.md`）。

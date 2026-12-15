@@ -60,6 +60,7 @@ def finish_web_result(res: ProviderResult, key: str, settings: dict,
     plan = web["sites"].get(key, {}).get("plan", "")
     web_reader.apply_plan(res, key, plan)
     web_reader.apply_offers(res, key)
+    web_reader.apply_page_extras(res, key)
     web_reader.apply_free_resets(res)
     res.raw["provenance"] = web_cache.describe(res, key, mode, parsed)
     res.notes = [n for n in res.notes if "從頁面文字自動擷取" not in n]
