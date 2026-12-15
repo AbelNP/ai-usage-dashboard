@@ -36,7 +36,6 @@ jobs:
       - name: 執行全部測試（含瀏覽器整合測試）
         env:
           NO_PROXY: 127.0.0.1
-          no_proxy: 127.0.0.1
         run: xvfb-run -a python -m unittest discover -v tests
 
   windows-exe:
