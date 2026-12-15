@@ -86,6 +86,29 @@ class FreeResetRankTests(unittest.TestCase):
         self.assertGreater(r.score, base.score)
 
 
+class StaleResetTests(unittest.TestCase):
+    def test_reset_passed_after_read(self):
+        """讀取 2 小時後才看：「1 小時後重設」那個上限已經重設，不能再顯示「1 分鐘後」。"""
+        from datetime import timedelta
+        res = result(Metric("1 小時 後重設", ""), Metric("5小時用量上限（已使用）", "90%", 0.9),
+                     Metric("2 天 後重設", ""), Metric("每週上限（已使用）", "30%", 0.3))
+        res.fetched_at = (NOW - timedelta(hours=2)).astimezone()
+        r = ranking.rank_one("chatgpt", "ChatGPT", res, NOW)
+        self.assertIn("已經重設過", r.advice)
+        self.assertIn("5小時用量上限", r.advice)
+        self.assertEqual(r.basis, "每週上限")        # 已重設的 90% 不算數
+        self.assertAlmostEqual(r.remaining, 0.7)
+        self.assertAlmostEqual(r.reset_hours, 46)    # 48 − 讀取後過了 2 小時
+        self.assertNotEqual(r.tier, "暫停")
+
+    def test_fresh_read_unchanged(self):
+        res = result(Metric("1 小時 後重設", ""), Metric("5小時用量上限（已使用）", "90%", 0.9))
+        res.fetched_at = NOW.astimezone()
+        r = ranking.rank_one("chatgpt", "ChatGPT", res, NOW)
+        self.assertNotIn("已經重設過", r.advice)
+        self.assertAlmostEqual(r.reset_hours, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
 

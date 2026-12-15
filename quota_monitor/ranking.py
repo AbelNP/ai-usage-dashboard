@@ -81,11 +81,23 @@ def _reset_text(m: Metric) -> str:
     return " ".join(x for x in (m.label, m.value, m.hint) if x)
 
 
-def _find_reset(metrics: list[Metric], i: int, now: datetime) -> tuple[str, Optional[float]]:
-    """找出第 i 列上限對應的重設時間：自己的說明 → 上一列 → 下一列 → 上兩列。"""
+def _find_reset(metrics: list[Metric], i: int, now: datetime,
+                read_at: Optional[datetime] = None) -> tuple[str, Optional[float]]:
+    """找出第 i 列上限對應的重設時間：自己的說明 → 上一列 → 下一列 → 上兩列。
+
+    read_at：資料是什麼時候讀的。「還有 2 天 15 小時」這種相對時間是從讀取當時算的，所以先用讀取時間算，
+    再扣掉資料的年紀；回傳 0 或負數＝讀取之後已經重設過了。
+    """
+    ref = min(read_at, now) if read_at else now
+    age = (now - ref).total_seconds() / 3600
+
+    def until(text: str) -> Optional[float]:
+        hrs = hours_until(text, ref)
+        return None if hrs is None else hrs - age
+
     m = metrics[i]
     if m.hint and RESET_WORDS_RE.search(m.hint):
-        hrs = hours_until(m.hint, now)
+        hrs = until(m.hint)
         if hrs is not None:
             return m.hint, hrs
     for j in (i - 1, i + 1, i - 2):
@@ -93,7 +105,7 @@ def _find_reset(metrics: list[Metric], i: int, now: datetime) -> tuple[str, Opti
                 and not metrics[j].label.startswith(("🔄", "　└"))):
             text = _reset_text(metrics[j])
             if RESET_WORDS_RE.search(text):
-                hrs = hours_until(text, now)
+                hrs = until(text)
                 if hrs is not None:
                     return text, hrs
     return "", None
@@ -136,10 +148,17 @@ def rank_one(key: str, name: str, res: Optional[ProviderResult], now: Optional[d
               and not m.label.lstrip().startswith("└") and not EXTRA_SPEND_RE.search(m.label)]
     if limits:
         # ratio 的意思看 higher_is_better：False＝已使用比例；True＝剩餘比例（例如 Higgsfield 的點數池 74%）
-        used = lambda m: (1.0 - float(m.ratio)) if m.higher_is_better else float(m.ratio)  # noqa: E731
-        i, worst = max(limits, key=lambda x: used(x[1]))
-        remaining = max(0.0, 1.0 - used(worst))
-        reset_text, hrs = _find_reset(metrics, i, now)
+        read_at = res.fetched_at.astimezone().replace(tzinfo=None) if res.fetched_at else None
+        resets = {i: _find_reset(metrics, i, now, read_at)[1] for i, _m in limits}
+        # 讀取之後已經重設過的上限：現在其實是 0%，顯示的百分比是重設前的舊數字
+        passed = {i for i, h in resets.items() if h is not None and h <= 0}
+        used = lambda i, m: 0.0 if i in passed else (  # noqa: E731
+            (1.0 - float(m.ratio)) if m.higher_is_better else float(m.ratio))
+        i, worst = max(limits, key=lambda x: used(*x))
+        remaining = max(0.0, 1.0 - used(i, worst))
+        hrs = resets[i]
+        if hrs is not None and hrs <= 0:
+            hrs = None  # 已經過了的重設時間不顯示成「1 分鐘後」
         basis = worst.label.replace("（已使用）", "").replace("(used)", "").strip() or "總用量"
         score = remaining
         soon = hrs is not None and hrs <= 24
@@ -160,6 +179,10 @@ def rank_one(key: str, name: str, res: Optional[ProviderResult], now: Optional[d
         elif hrs is not None and hrs > 24 and remaining < 0.5:
             days = math.ceil(hrs / 24)
             advice += f"到重設前每天約 {remaining * 100 / days:.0f}%（{days} 天）。"
+        if passed:
+            advice = "讀取之後已經重設過（" + "、".join(
+                metrics[j].label.replace("（已使用）", "").replace("(used)", "").strip() for j in sorted(passed)) + \
+                "），數字是重設前的，按「讀取」更新。" + advice
         if res.raw.get("plan") == "free":
             score -= 0.15  # 免費方案的模型通常較弱：同樣有額度時，付費方案優先
             advice = "免費方案：" + advice
