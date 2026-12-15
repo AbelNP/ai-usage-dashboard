@@ -58,10 +58,14 @@ aiud recommend --live --json -q --timeout 300
 
 ## JSON 格式
 
+每個指令的 JSON 最前面都有 `"schema": 1`：格式版本號。欄位改名、刪除或改變意思時才會加 1；只是新增欄位不會改。
+腳本可以先檢查 `schema`，不是預期的版本就停下來。
+
 `status`、`read`：
 
 ```json
 {
+  "schema": 1,
   "sites": [
     {
       "key": "claude", "name": "Claude", "status": "ok",
@@ -87,6 +91,7 @@ aiud recommend --live --json -q --timeout 300
 
 ```json
 {
+  "schema": 1,
   "ranking": [
     {"key": "claude", "name": "Claude", "tier": "快重設", "remaining": 0.63, "basis": "…",
      "reset_in": "3 小時後", "advice": "…", "age": "3 分鐘前"}
@@ -99,9 +104,9 @@ aiud recommend --live --json -q --timeout 300
 - `remaining`：最緊的那個上限還剩多少（0～1），沒有比例時是 `null`。
 - 加 `--live` 時另有 `failed`。
 
-`api`：`{"providers": [...]}`，每一項的欄位同 `sites[]`（沒有 `stale`）。
+`api`：`{"schema": 1, "providers": [...]}`，每一項的欄位同 `sites[]`（沒有 `stale`）。
 
-`sites`：`{"sites": [{"key": …, "name": …, "enabled": true, "url": …}]}`。
+`sites`：`{"schema": 1, "sites": [{"key": …, "name": …, "enabled": true, "url": …}]}`。
 
 ## 注意
 

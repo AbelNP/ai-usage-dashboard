@@ -9,8 +9,10 @@ if (-not (Select-String -Path $out -Pattern "SELFTEST OK" -Quiet)) { throw "AIUs
 if (Test-Path "dist\aiud.exe") {
   & dist\aiud.exe --version
   if ($LASTEXITCODE -ne 0) { throw "aiud.exe --version 失敗" }
-  $sites = & dist\aiud.exe sites --json | ConvertFrom-Json
-  if ($LASTEXITCODE -ne 0 -or $sites.Count -lt 10) { throw "aiud.exe sites 失敗" }
+  $data = & dist\aiud.exe sites --json | ConvertFrom-Json
+  if ($LASTEXITCODE -ne 0 -or $data.schema -ne 1) { throw "aiud.exe sites --json 失敗或格式版本不對" }
+  $sites = @($data.sites)
+  if ($sites.Count -lt 10) { throw "aiud.exe sites 只列出 $($sites.Count) 個網站" }
   "aiud.exe: $($sites.Count) 個網站"
 }
 "SMOKE TEST OK"

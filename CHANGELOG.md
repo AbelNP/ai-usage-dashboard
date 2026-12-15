@@ -3,6 +3,12 @@
 各版本改了什麼。「擴充功能」是 `quota_monitor/chrome_extension/manifest.json` 的版本：
 擴充功能版本有變時，更新程式後要到 `chrome://extensions` 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
 
+## 1.46.0
+
+- `aiud --json` 的輸出最前面加上格式版本號 `"schema": 1`（說明見 `CLI.md`）。
+- `aiud sites --json` 改成和其他指令一樣是物件：`{"schema": 1, "sites": [...]}`（原本直接是陣列）。
+- 新增測試：每個網站都要有網站權限、網站規則和「🌐 用量頁面」連結，漏了會指出是哪個網站、哪個檔案。
+
 ## 1.45.0
 
 - 文件整理：README 把安裝步驟放到前面，加上升級、移除、疑難排解；中英文 README 內容對齊。

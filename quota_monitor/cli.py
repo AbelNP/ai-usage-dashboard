@@ -96,9 +96,13 @@ def print_result(d: dict, out) -> None:
             print(f"  {n}", file=out)
 
 
-def emit(payload, as_json: bool, printer: Callable[[], None], out) -> None:
+# --json 輸出的格式版本：欄位改名、刪除或改變意思時才加 1（只新增欄位不用改）。格式說明在 CLI.md。
+JSON_SCHEMA = 1
+
+
+def emit(payload: dict, as_json: bool, printer: Callable[[], None], out) -> None:
     if as_json:
-        json.dump(payload, out, ensure_ascii=False, indent=2)
+        json.dump({"schema": JSON_SCHEMA, **payload}, out, ensure_ascii=False, indent=2)
         out.write("\n")
     else:
         printer()
@@ -212,7 +216,7 @@ def cmd_sites(args, settings, out) -> int:
     def show():
         for r in rows:
             print(f"  {r['key']:<16}{r['name']}" + ("" if r["enabled"] else "（已停用）"), file=out)
-    emit(rows, args.json, show, out)
+    emit({"sites": rows}, args.json, show, out)
     return EXIT_OK
 
 

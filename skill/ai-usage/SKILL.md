@@ -35,6 +35,7 @@ description: 查使用者各家 AI 訂閱（Claude、ChatGPT、Gemini、Grok、C
 
 ## 讀 JSON
 
+- 每個輸出最前面都有 `schema`（格式版本號）。這份說明對應 `schema: 1`；不是 1 時，欄位可能不同，先照實際的 JSON 判讀並提醒使用者更新這個 skill。
 - `status`／`read`：`sites[]`，每個有 `key`、`name`、`status`（ok／partial／error／empty；沒讀過是 none）、`plan`、
   `metrics[]`（`label`、`value`、`used_ratio` 0–1 或 null、`reset` 重設時間的文字）、`fetched_at`、`age`、`stale`、
   `notes`、`errors`；讀過的另有 `source`、`reliability`（高／中／低）；讀不到時另有 `diagnosis`（問題）和 `fix`（怎麼修）。

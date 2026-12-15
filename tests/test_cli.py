@@ -51,9 +51,18 @@ class OfflineTests(TempAppData):
     def test_sites(self):
         code, out, _ = run("sites", "--json")
         self.assertEqual(code, 0)
-        keys = [s["key"] for s in json.loads(out)]
+        keys = [s["key"] for s in json.loads(out)["sites"]]
         self.assertIn("claude", keys)
         self.assertIn("muse_code", keys)
+
+    def test_every_json_output_has_schema(self):
+        # 格式版本號固定放在最前面，腳本和 Claude Code skill 靠它判斷格式有沒有改
+        for args in (("sites",), ("status",), ("recommend",)):
+            code, out, _ = run(*args, "--json")
+            self.assertEqual(code, 0, args)
+            data = json.loads(out)
+            self.assertEqual(data["schema"], cli.JSON_SCHEMA, args)
+            self.assertEqual(next(iter(data)), "schema", args)
 
     def test_status_json_from_cache(self):
         reset = (datetime.now() + timedelta(hours=3)).strftime("%-m/%-d（六）%H:%M 重設") if os.name != "nt" else ""

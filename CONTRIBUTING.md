@@ -83,7 +83,8 @@ tools/                   打包（build_exe.py）、版本檢查、Windows 煙�
 7. **`quota_monitor/links.py`**：「🌐 用量頁面」選單加一筆官方用量頁。
 8. **`quota_monitor/help_text.py`**：`GENERAL` 的網站清單和 `WEB` 的「各網站能讀到什麼」。
 9. **README.md、README.zh-TW.md**：功能清單、「可以讀取的網站」清單和網站權限數量。
-10. **測試**：`tests/test_sites.py`（有 `parse` 時更新 `test_web_reader_tables_built_from_adapters` 的集合），
+10. **測試**：`tests/test_sites.py` 的 `RegistrationTests` 會檢查第 5～7 步有沒有漏（網站權限、規則、用量頁面選單），
+    漏了會直接說是哪個網站、哪個檔案；也要更新 `tests/test_sites.py`（有 `parse` 時更新 `test_web_reader_tables_built_from_adapters` 的集合），
     解析的例子放 `tests/test_usage_api.py` 或 `tests/test_web_reader.py`。測試資料請用假的帳號和數字。
 11. **`CHANGELOG.md`**：寫一行這版新增了什麼。
 
