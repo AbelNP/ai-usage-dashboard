@@ -160,6 +160,7 @@ Cursor：
   呼叫 cursor.com 自己的用量 API（/api/usage-summary）：本期方案額度已使用多少（總計、Auto 模型、指定模型）、
   超額用量、計費週期結束（重設）時間；舊的「按次數」方案顯示本月進階模型要求次數。方案顯示 Cursor Pro／Pro+／Ultra，
   免費帳號顯示「免費方案（Hobby）」。API 讀不到時改讀 cursor.com/dashboard 的 Usage 分頁。
+  如果 Cursor 的用量頁被轉到 grok.com（用量算在 Grok 帳號裡），卡片顯示「見『Grok 訂閱』卡片」，不重複顯示。
 
 GitHub Copilot：
   讀取 github.com/settings/copilot（Copilot 設定）的 Usage 區塊：本期已用多少 AI Credits

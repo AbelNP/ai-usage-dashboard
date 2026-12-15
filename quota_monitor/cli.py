@@ -331,7 +331,7 @@ def cmd_recommend(args, settings, out, err) -> int:
         d["age"] = ages.get(d["key"], "")
 
     def show():
-        for i, d in enumerate(x for x in data if x["tier"] != "未讀取"):
+        for i, d in enumerate(x for x in data if x["tier"] not in ("未讀取", "併入他家")):
             extra = []
             if d["remaining"] is not None:
                 extra.append(f"剩 {d['remaining'] * 100:.0f}%")
@@ -341,6 +341,9 @@ def cmd_recommend(args, settings, out, err) -> int:
                 extra.append(f"資料：{d['age']}")
             print(f"{i + 1}. {d['name']}【{d['tier']}】{'，'.join(extra)}", file=out)
             print(f"   {d['advice']}", file=out)
+        for d in data:
+            if d["tier"] == "併入他家":
+                print(f"（{d['name']}：{d['advice']}）", file=out)
         missing = [d["name"] for d in data if d["tier"] == "未讀取"]
         if missing:
             print(f"（沒有資料：{'、'.join(missing)}）", file=out)

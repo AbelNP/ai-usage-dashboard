@@ -111,6 +111,12 @@ def _find_reset(metrics: list[Metric], i: int, now: datetime,
     return "", None
 
 
+def _site_name(key: str) -> str:
+    from .sites import ADAPTERS  # 避免循環匯入
+    a = ADAPTERS.get(key)
+    return a.name if a else key
+
+
 def fmt_hours(hrs: Optional[float]) -> str:
     if hrs is None:
         return "—"
@@ -126,7 +132,7 @@ def fmt_hours(hrs: Optional[float]) -> str:
 class Rank:
     key: str
     name: str
-    tier: str            # 推薦／快重設／可以用／省著用／暫停／免費方案／點數制／未讀取
+    tier: str            # 推薦／快重設／可以用／省著用／暫停／免費方案／點數制／併入他家／未讀取
     remaining: Optional[float]  # 0~1；None＝不知道
     basis: str           # 以哪個上限為準
     reset_hours: Optional[float]
@@ -142,6 +148,9 @@ def rank_one(key: str, name: str, res: Optional[ProviderResult], now: Optional[d
     now = now or datetime.now()
     if res is None or (res.errors and not res.metrics):
         return Rank(key, name, "未讀取", None, "", None, "尚未讀取或讀取失敗，按「讀取」後再看。", -1.0)
+    if (other := res.raw.get("merged_into")):
+        return Rank(key, name, "併入他家", None, "", None,
+                    f"用量算在「{_site_name(other)}」裡，看那一家的建議。", -0.5)
     metrics = res.metrics
     # 細項（「　└ Auto 模型」）和付費加購（額外用量、超額用量）不算：要看的是方案本身的額度
     limits = [(i, m) for i, m in enumerate(metrics) if m.ratio is not None and m.label != "方案"

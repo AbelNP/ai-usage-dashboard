@@ -100,7 +100,7 @@ aiud recommend --live --json -q --timeout 300
 }
 ```
 
-- `ranking` 已依建議順序排好。`tier`：推薦／快重設／可以用／省著用／暫停／免費方案／點數制／未讀取。
+- `ranking` 已依建議順序排好。`tier`：推薦／快重設／可以用／省著用／暫停／免費方案／點數制／併入他家／未讀取。
 - `remaining`：最緊的那個上限還剩多少（0～1），沒有比例時是 `null`。
 - 加 `--live` 時另有 `failed`。
 

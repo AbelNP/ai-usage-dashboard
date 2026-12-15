@@ -171,10 +171,55 @@ def _short_time(text: str) -> str:
 
 # 只有圖示、沒有文字的行（例如說明圖示「ⓘ」）：讀取時忽略
 ICON_ONLY_RE = re.compile(r"^[\sⓘℹ️ⓘ?？⋮…•·›>＞▾▸▼▲⌄⌃✓✔✕✖×]+$")
+# 圖示字型（Material Icons）的圖示名稱：畫面上是圖示，讀成文字卻變成「info」「help」這種字，不是標題
+ICON_WORD_RE = re.compile(r"^(?:info|info_outline|help|help_outline|expand_more|expand_less|chevron_right|"
+                          r"chevron_left|arrow_drop_down|arrow_forward|more_vert|more_horiz|open_in_new|close|"
+                          r"check|check_circle|error|warning|refresh|settings)$")
 
 
 def _text_lines(text: str) -> list[str]:
-    return [ln.strip() for ln in text.splitlines() if ln.strip() and not ICON_ONLY_RE.match(ln.strip())]
+    return [ln.strip() for ln in text.splitlines()
+            if ln.strip() and not ICON_ONLY_RE.match(ln.strip()) and not ICON_WORD_RE.match(ln.strip())]
+
+
+# 「重設時間：下午12:32」「7 天 0 小時後重置」「Resets Dec 17, 2026」：只有重設時間、沒有數值的一列
+RESET_TIME_RE = re.compile(r"\d{1,2}:\d{2}|\d+\s*月\s*\d+|\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d+\s*(?:天|小時|分鐘)|"
+                           r"\b\d+\s*(?:days?|hours?|hrs?|minutes?|mins?)\b|"
+                           r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d", re.IGNORECASE)
+
+
+def _is_reset_row(m: Metric) -> bool:
+    label = m.label
+    return (not m.value and m.ratio is None and not m.slices and not label.startswith(("🔄", "　└"))
+            and any(w in label.lower() for w in RESET_WORDS) and bool(RESET_TIME_RE.search(label))
+            and not re.search(r"完整|免費|免费|full|free", label, re.IGNORECASE))
+
+
+def attach_reset_rows(metrics: list[Metric]) -> list[Metric]:
+    """把只有重設時間的一列，併到它說明的那個上限，顯示在那一列下面（不再單獨一列、後面空白）。
+
+    先給上一個還沒有重設時間的百分比；上一個已經有了（或前面沒有）就給下一個。找不到就維持原樣。
+    """
+    out = list(metrics)
+    i = 0
+    while i < len(out):
+        m = out[i]
+        if not _is_reset_row(m):
+            i += 1
+            continue
+        text = m.label.strip(" :：")
+        prev = next((j for j in range(i - 1, -1, -1) if out[j].ratio is not None), None)
+        nxt = next((j for j in range(i + 1, len(out)) if out[j].ratio is not None or _is_reset_row(out[j])), None)
+        if nxt is not None and out[nxt].ratio is None:
+            nxt = None  # 下一個又是重設時間：這一列不屬於後面那個上限
+        target = prev if prev is not None and not out[prev].hint else (
+            nxt if nxt is not None and not out[nxt].hint else None)
+        if target is None:
+            i += 1
+            continue
+        out[target].hint = text
+        del out[i]
+    return out
 
 
 def extract_metrics(text: str) -> list[Metric]:
@@ -256,6 +301,8 @@ def extract_metrics(text: str) -> list[Metric]:
                 value = _short_time(nxt.group(1)) + " 到期"
                 # 旁邊有到期時間，標籤要精簡才放得下一行：「完整重置（每週 + 5 小時）」→「完整重置(每週+5小時)」
                 label = re.sub(r"\s+", "", line).replace("（", "(").replace("）", ")")
+            elif not any(w in line.lower() for w in RESET_WORDS) or _is_prose(line):
+                continue  # 「使用 Microsoft 365 網頁版」這種沒有數值、也不是重設時間的字，不是額度
             m = Metric(label, value)
         key = (m.label, m.value)
         if key in seen:
@@ -266,7 +313,7 @@ def extract_metrics(text: str) -> list[Metric]:
             break
     # 已經併進百分比標籤的小標題，不必再單獨列一行
     out = [m for m in out if m.value or m.label not in used_headings]
-    return group_breakdowns(out)
+    return attach_reset_rows(group_breakdowns(out))
 
 
 def _pct(m: Metric) -> Optional[float]:
@@ -554,6 +601,48 @@ def parse_offers(text: str) -> list[Metric]:
 PACE_RE = re.compile(r"(照目前的速度|按照目前的速度|按目前的速度|依目前的速度|以目前的速度|"
                      r"at (?:your|this|the) current (?:pace|rate)|at this rate)", re.I)
 PACE_PREFIX_RE = re.compile(r"^(?:請注意|注意|heads up|note)\s*[。.:：,，!！]\s*", re.I)
+
+
+def _host(url: str) -> str:
+    from urllib.parse import urlparse
+    try:
+        return (urlparse(url).hostname or "").lower().removeprefix("www.")
+    except ValueError:
+        return ""
+
+
+def redirected_to_site(key: str, final_url: str) -> Optional[str]:
+    """用量頁被轉到「另一個」有卡片的網站（例如 cursor.com 轉到 grok.com）：回傳那個網站的代號，否則 None。
+
+    只比對其他網站自己的網域；轉到登入頁（accounts.google.com 等）或同一家的其他網址都不算。
+    """
+    final = _host(final_url)
+    own = _host(ADAPTERS[key].url) if key in ADAPTERS else ""
+    if not final or not own or final == own or final.endswith("." + own) or own.endswith("." + final):
+        return None
+    for other, a in ADAPTERS.items():
+        if other == key:
+            continue
+        hosts = {_host(a.url), _host(a.home)} - {""}
+        if any(final == h or final.endswith("." + h) for h in hosts):
+            return other
+    return None
+
+
+def apply_redirect(res: ProviderResult, key: str) -> None:
+    """用量頁被轉到另一家：畫面上的數字是那一家的，不能當成這張卡片的用量（例如 Cursor 的用量算在 Grok 帳號裡）。"""
+    if res.errors or API_BLOCK_BEGIN in str(res.raw.get("page_text", "")):
+        return  # 網站自己的用量 API 讀到的數字是對的
+    other = redirected_to_site(key, str(res.raw.get("final_url", "")))
+    if not other:
+        return
+    me, them = ADAPTERS[key].name, ADAPTERS[other].name
+    res.raw["merged_into"] = other
+    res.metrics = [Metric("用量", f"見「{them}」卡片",
+                          hint=f"{me} 的用量頁被轉到 {_host(str(res.raw.get('final_url', '')))}，"
+                               f"用量算在 {them} 的帳號裡，不重複顯示。")]
+    res.notes = [f"{me} 的用量頁被轉到 {them}：頁面上的數字是 {them} 的（和 {them} 卡片相同），所以這裡不顯示，"
+                 f"也不列入「建議用哪家」。按「詳細」可看讀到的頁面。"]
 
 
 def apply_page_extras(res: ProviderResult, key: str) -> None:

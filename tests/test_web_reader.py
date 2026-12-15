@@ -297,7 +297,10 @@ class ExtractTests(unittest.TestCase):
         pct = {m.label: m.value for m in ms if m.value}
         self.assertEqual(pct, {"目前用量（已使用）": "0%", "每週上限（已使用）": "2%"})
         self.assertFalse(any("Ultra" in m.label for m in ms))  # 升級廣告不列入
-        self.assertIn("重設時間：12月11日下午5:32", [m.label for m in ms])
+        # 重設時間併到它說明的上限下面（目前用量的寫在後面、每週上限的寫在前面），不再單獨一列
+        hints = {m.label: m.hint for m in ms if m.value}
+        self.assertEqual(hints, {"目前用量（已使用）": "重設時間：下午4:32", "每週上限（已使用）": "重設時間：12月11日下午5:32"})
+        self.assertFalse(any(not m.value for m in ms))
 
     def test_extract_left(self):
         ms = web_reader.extract_metrics("user2026\nPlus Plan\nAdd members\nCredits\n740 left\nTop-up credits\nGet")
@@ -382,7 +385,7 @@ class ExtractTests(unittest.TestCase):
         web_reader.apply_plan(res, "grok")
         got = [(m.label, m.value, m.hint) for m in res.metrics]
         self.assertIn(("方案", "Grok Premium", ""), got)
-        self.assertIn(("每週額度（已使用）", "1%", ""), got)
+        self.assertIn(("每週額度（已使用）", "1%", "Resets Dec 17, 2026 (UTC)"), got)
         self.assertIn(("　└ Grok Bot", "1%", ""), got)
         self.assertIn(("加購用量（本月）", "$0.00", "2027/1/1 重設（UTC）"), got)
         self.assertIn(("預付點數餘額", "$12.50", ""), got)
@@ -395,7 +398,7 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual(len(donut), 1)
         self.assertEqual((donut[0].label, donut[0].value), ("Premium（used）", "72%"))
         self.assertEqual(donut[0].slices, [("Grok Bot", 42.0), ("Grok Build", 12.0), ("Imagine", 11.0), ("Chat", 7.0)])
-        self.assertIn("Resets Dec 11", [m.label for m in ms])
+        self.assertEqual(donut[0].hint, "Resets Dec 11")
 
     def test_claude_share_donut(self):
         text = ("目前工作階段\n於 下午3:00 重設\n已使用 51%\n本週\n星期一上午9:00 重設\n已使用 24%\n"
@@ -641,7 +644,8 @@ class ExtractTests(unittest.TestCase):
         got = [(m.label, m.value) for m in res.metrics]
         self.assertEqual(got[0], ("方案", "免費方案"))
         self.assertIn(("每週額度（已使用）", "0%"), got)
-        self.assertIn(("7 天 1 小時後重置", ""), got)
+        self.assertIn(("每週額度（已使用）", "7 天 1 小時後重置"), [(m.label, m.hint) for m in res.metrics])
+        self.assertNotIn(("7 天 1 小時後重置", ""), got)
         self.assertEqual(res.raw.get("plan"), "free")
         # 側邊欄寫 Free，或付費方案名稱
         self.assertEqual(web_reader.detect_plan("qwen", "Alex Chen\nFree\n升級"), "免費方案")
@@ -656,7 +660,7 @@ class ExtractTests(unittest.TestCase):
         got = [(m.label, m.value) for m in res.metrics]
         self.assertEqual(got[0], ("方案", "免費方案"))
         self.assertIn(("總使用量", "2.25%"), got)
-        self.assertIn(("2027-01-10 10:09 後重置", ""), got)
+        self.assertIn(("總使用量", "2027-01-10 10:09 後重置"), [(m.label, m.hint) for m in res.metrics])
         self.assertEqual(res.raw.get("plan"), "free")
         self.assertEqual(web_reader.detect_plan("kimi", "我的訂閱\nAllegretto\n用量進度"), "Kimi Allegretto")
 
@@ -676,9 +680,9 @@ class ExtractTests(unittest.TestCase):
             web_reader.apply_plan(res, "notebook")
             return res
         pro = run("升級至 AI Ultra：享有 AI Pro 方案 5 倍的使用額度")
-        got = [(m.label, m.value) for m in pro.metrics]
-        self.assertEqual(got, [("方案", "Google AI Pro"), ("目前 AI 用量（已使用）", "0%"), ("重設時間為 上午11:37", ""),
-                               ("每週上限（已使用）", "0%"), ("重設時間為 12月15日 下午1:37", "")])
+        got = [(m.label, m.value, m.hint) for m in pro.metrics]
+        self.assertEqual(got, [("方案", "Google AI Pro", ""), ("目前 AI 用量（已使用）", "0%", "重設時間為 上午11:37"),
+                               ("每週上限（已使用）", "0%", "重設時間為 12月15日 下午1:37")])
         free = run("升級至 AI Plus：享有目前方案兩倍的使用額度")
         self.assertEqual(free.metrics[0].value, "免費方案")
         self.assertEqual(free.raw.get("plan"), "free")
@@ -708,7 +712,9 @@ class ExtractTests(unittest.TestCase):
         self.assertAlmostEqual(pct["5 小時用量上限（已使用）"].ratio, 0.04)
         self.assertFalse(pct["每週上限（已使用）"].higher_is_better)
         labels = [m.label for m in ms]
-        self.assertIn("3 小時 27 分鐘 後重設", labels)
+        self.assertEqual(pct["5 小時用量上限（已使用）"].hint, "3 小時 27 分鐘 後重設")
+        self.assertEqual(pct["每週上限（已使用）"].hint, "1 天 17 小時 後重設")
+        self.assertNotIn("3 小時 27 分鐘 後重設", labels)
         vals = [(m.label, m.value) for m in ms]
         self.assertIn(("用量上限重設（可用次數）", "2 次"), vals)
         self.assertIn(("完整重置(每週+5小時)", "12/13 06:08 到期"), vals)
@@ -726,7 +732,7 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual(pct[0].label, "Current session（used）")
         self.assertEqual(pct[1].label, "All models（used）")
         labels = [m.label for m in ms]
-        self.assertIn("Resets in 3 hr 12 min", labels)
+        self.assertEqual(pct[0].hint, "Resets in 3 hr 12 min")
         self.assertNotIn("Settings", labels)  # 純標題（沒有數字）不顯示
 
     def test_percent_label_from_previous_line(self):
@@ -784,6 +790,40 @@ class BrowserTests(unittest.TestCase):
         opts = web_reader.BrowserOptions(channel=None, executable_path="/nonexistent/chrome", headless=True)
         web_reader.read_sites([("a", "A", self.base + "/usage")], opts, lambda k, r: got.__setitem__(k, r))
         self.assertEqual(got["a"].status, "error")
+
+
+class CleanupTests(unittest.TestCase):
+    def test_icon_words_and_empty_rows_dropped(self):
+        # 圖示字型的「info」不是標題；「使用 Microsoft 365 網頁版」沒有數值也不是重設時間
+        ms = web_reader.extract_metrics("目前用量\ninfo\n已使用 2%\n重設時間：下午12:32\n使用 Microsoft 365 網頁版")
+        self.assertEqual([(m.label, m.value, m.hint) for m in ms],
+                         [("目前用量（已使用）", "2%", "重設時間：下午12:32")])
+
+    def test_free_reset_cards_not_attached(self):
+        ms = web_reader.extract_metrics("每週上限\n已使用 5%\n完整重置（每週 + 5 小時）")
+        self.assertEqual(ms[0].hint, "")
+
+    def test_redirect_to_other_site(self):
+        from quota_monitor import pipeline, ranking
+        text = "Weekly included usage\n18%\nused\nResets Dec 17, 2026 (UTC)"
+        res = web_reader.result_from_text("Cursor", "https://cursor.com/dashboard?tab=usage",
+                                          "https://grok.com/dashboard/usage?product=cursor", text)
+        settings = {"web": {"sites": {}, "mode": "extension"}}
+        out = pipeline.finish_web_result(res, "cursor", settings, save_cache=False)
+        self.assertEqual(out.raw.get("merged_into"), "grok")
+        self.assertEqual([(m.label, m.value) for m in out.metrics], [("用量", "見「Grok 訂閱」卡片")])
+        r = ranking.rank_one("cursor", "Cursor", out)
+        self.assertEqual(r.tier, "併入他家")
+        self.assertIsNone(r.remaining)
+        self.assertIn("Grok", r.advice)
+
+    def test_no_redirect_for_own_or_login_host(self):
+        f = web_reader.redirected_to_site
+        self.assertIsNone(f("cursor", "https://cursor.com/dashboard"))
+        self.assertIsNone(f("cursor", "https://www.cursor.com/dashboard"))
+        self.assertIsNone(f("cursor", "https://authenticator.cursor.sh/"))
+        self.assertIsNone(f("gemini", "https://accounts.google.com/signin"))
+        self.assertEqual(f("cursor", "https://grok.com/dashboard/usage"), "grok")
 
 
 if __name__ == "__main__":

@@ -496,7 +496,7 @@ class ExtensionDialog(tk.Toplevel):
 # ---------------------------------------------------------------- 建議排行
 
 TIER_COLORS = {"推薦": "#1E8E3E", "快重設": "#0B8043", "可以用": "#1A73E8", "省著用": "#E37400", "暫停": "#D93025",
-               "免費方案": "#5F6368", "點數制": "#7B61FF", "未讀取": "#9AA0A6"}
+               "免費方案": "#5F6368", "點數制": "#7B61FF", "併入他家": "#9AA0A6", "未讀取": "#9AA0A6"}
 
 
 class RankingDialog(tk.Toplevel):
@@ -523,7 +523,7 @@ class RankingDialog(tk.Toplevel):
             tree.tag_configure(tier, foreground=color)
         n = 0
         for r in ranks:
-            shown = "—" if r.tier == "未讀取" else str(n := n + 1)
+            shown = "—" if r.tier in ("未讀取", "併入他家") else str(n := n + 1)
             tree.insert("", "end", tags=(r.tier,), values=(
                 shown, r.name, r.tier, r.remaining_text, r.basis or "—", ranking.fmt_hours(r.reset_hours), r.advice))
         tree.pack(fill="both", expand=True, padx=14)
@@ -1507,7 +1507,8 @@ class App(tk.Tk):
             self.overview.pack_configure(after=self.deadline_bar)
 
     OVERVIEW_TIER_COLOR = {"推薦": "#1E8E3E", "快重設": "#1A73E8", "可以用": "#1E8E3E", "省著用": "#E37400",
-                           "暫停": "#D93025", "免費方案": "#5F6368", "點數制": "#5F6368", "未讀取": "#9AA0A6"}
+                           "暫停": "#D93025", "免費方案": "#5F6368", "點數制": "#5F6368", "併入他家": "#9AA0A6",
+                           "未讀取": "#9AA0A6"}
 
     def _update_overview(self) -> None:
         """網頁額度最上面的總覽列（有讀到資料才顯示）。"""

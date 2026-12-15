@@ -1,6 +1,6 @@
 """網頁讀取結果的後處理（視窗版和 aiud 共用同一份）。
 
-步驟：網站專屬解析 → 每週重設／每月點數／每月重設設定 → 方案 → 優惠 → 免費重設 → 資料來源 → 診斷 →
+步驟：網站專屬解析 → 被轉到別家網站 → 每週重設／每月點數／每月重設設定 → 方案 → 優惠 → 免費重設 → 資料來源 → 診斷 →
 寫入快取（讀不到時改用上次成功的資料）。
 """
 from __future__ import annotations
@@ -36,6 +36,7 @@ def finish_web_result(res: ProviderResult, key: str, settings: dict,
     web = settings["web"]
     mode = web_mode(settings)
     parsed = web_reader.apply_site_parser(res, key)
+    web_reader.apply_redirect(res, key)
     wr = web.get("weekly_reset", {}).get(key)
     if wr and wr.get("time"):
         try:
