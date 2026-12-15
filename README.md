@@ -29,6 +29,7 @@ To run from source instead, see [Run from source](#run-from-source).
   - **Higgsfield special offers** from the gift menu, with days left.
   - **⏰ Deadline alerts**: anything expiring within 3 days turns red, within 7 days orange, and a banner lists the most urgent items.
 - **Overview strip** – one cell per service at the top (quota left, reset time), in recommended order; click a cell to jump to its card. The number of card columns follows the window width.
+- **⏹ Stop / ↻ Retry failed** – while reading, the status bar shows progress ("3 of 14 done, 1 failed") and which sites are still loading. You can stop at any time, and afterwards re-read only the sites that failed.
 - **☑ Choose items** – pick which services appear; hidden ones are skipped by **Read all**. Services are grouped by use (chat assistants, search and research, AI agents, coding, video / image creation).
 - **🏆 Which one should I use?** – ranks every service by remaining quota and time to reset (use what resets soon first, save what is almost empty) and suggests a daily budget.
 - **API credits** – DeepSeek account balance; TypeSafe (Jev) API key check and model list; Poe point balance and recent point usage.

@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ext_helper import paired_extension_dir  # noqa: E402
+from ext_helper import TEST_PORTS, paired_extension_dir  # noqa: E402
 from quota_monitor import ext_bridge, web_reader  # noqa: E402
 from test_web_reader import Handler as SiteHandler  # noqa: E402
 
@@ -59,7 +59,7 @@ class SimulatedExtensionTests(unittest.TestCase):
         self.env = mock.patch.dict(os.environ, {"APPDATA": tempfile.mkdtemp(prefix="aiud-pair-")})
         self.env.start()
         self.opened = []
-        self.bridge = ext_bridge.Bridge(opener=self.opened.append)
+        self.bridge = ext_bridge.Bridge(opener=self.opened.append, ports=TEST_PORTS)
 
     def tearDown(self):
         self.bridge.shutdown()
@@ -309,7 +309,7 @@ class RealExtensionTests(unittest.TestCase):
         c = Collector()
         opened = []
         # 先開好固定埠的伺服器：擴充功能一啟動就會連上，讀取時走常駐連線（不開觸發分頁）
-        bridge = ext_bridge.Bridge(opener=opened.append)
+        bridge = ext_bridge.Bridge(opener=opened.append, ports=TEST_PORTS)
         bridge.listen()
         with sync_playwright() as p:
             ctx = p.chromium.launch_persistent_context(
@@ -486,7 +486,7 @@ class RealExtensionTests(unittest.TestCase):
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{srv.server_port}"
         ext = paired_extension_dir()
-        bridge = ext_bridge.Bridge(opener=lambda u: None)
+        bridge = ext_bridge.Bridge(opener=lambda u: None, ports=TEST_PORTS)
         bridge.listen()
         with sync_playwright() as p:
             ctx = p.chromium.launch_persistent_context(
@@ -710,6 +710,47 @@ class RealExtensionTests(unittest.TestCase):
         self.assertEqual(got[0], ("🔄 免費重設", "可用 2 次"), got)
         self.assertEqual(len(got), 3, got)  # 已用掉的那張不算
         self.assertTrue(all(lbl == "　└ 每週+5小時" for lbl, _ in got[1:]), got)  # 全部免費：上面一列已寫「免費重設」
+
+
+class ProgressAndCancelTests(unittest.TestCase):
+    def test_read_progress_text(self):
+        from quota_monitor import pipeline
+        from quota_monitor.providers.base import ProviderResult
+        p = pipeline.ReadProgress()
+        p.start(["claude", "chatgpt", "grok", "gemini", "kimi"])
+        p.record("claude", ProviderResult("Claude"))
+        p.record("grok", ProviderResult("Grok", errors=["讀不到"]))
+        p.record("grok", ProviderResult("Grok"))  # 同一個網站只算一次
+        name = str.upper
+        self.assertEqual(p.running_text(name), "網頁讀取中：已完成 2／5（失敗 1）。還在讀：CHATGPT、GEMINI、KIMI。")
+        self.assertEqual(p.pending(), ["chatgpt", "gemini", "kimi"])
+        p.stopped = True
+        self.assertIn("已停止讀取（讀完 1 個）", p.summary_text(name))
+        self.assertIn("沒讀到：GROK", p.summary_text(name))
+        p.add(["antigravity"])
+        self.assertIn("antigravity", p.pending())
+        p.start(["claude"])
+        p.record("claude", ProviderResult("Claude"))
+        self.assertEqual(p.summary_text(name), "")
+
+    def test_cancel_keeps_server_and_reports_unread_sites(self):
+        got, done = {}, []
+        bridge = ext_bridge.Bridge(opener=lambda u: None, ports=())
+        try:
+            bridge.listen()
+            bridge.start(SITES, "chrome", lambda k, r: got.__setitem__(k, r), done.append)
+            self.assertTrue(bridge.busy())
+            self.assertEqual(bridge.cancel("已停止讀取。"), 1)
+            self.assertFalse(bridge.busy())
+            self.assertEqual(done, [""])
+            self.assertEqual(set(got), {k for k, _n, _u in SITES})
+            self.assertTrue(all(r.errors == ["已停止讀取。"] for r in got.values()))
+            self.assertEqual(bridge.cancel(), 0)
+            # 伺服器照常開著：可以馬上再讀
+            bridge.start(SITES[:1], "chrome", lambda k, r: None, lambda m: None)
+            self.assertTrue(bridge.busy())
+        finally:
+            bridge.shutdown()
 
 
 if __name__ == "__main__":

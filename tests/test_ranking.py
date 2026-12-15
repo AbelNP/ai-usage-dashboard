@@ -99,7 +99,20 @@ class StaleResetTests(unittest.TestCase):
         self.assertEqual(r.basis, "每週上限")        # 已重設的 90% 不算數
         self.assertAlmostEqual(r.remaining, 0.7)
         self.assertAlmostEqual(r.reset_hours, 46)    # 48 − 讀取後過了 2 小時
-        self.assertNotEqual(r.tier, "暫停")
+        self.assertEqual(r.tier, "待更新")
+
+    def test_passed_reset_not_ranked_above_fresh_data(self):
+        """審查報告：舊資料跨過重設時間後不能以「剩 100%」排在剛讀到的 80% 前面。"""
+        from datetime import timedelta
+        stale = result(Metric("1 小時 後重設", ""), Metric("每週上限（已使用）", "90%", 0.9))
+        stale.fetched_at = (NOW - timedelta(hours=3)).astimezone()
+        fresh = result(Metric("每週上限（已使用）", "20%", 0.2))
+        fresh.fetched_at = NOW.astimezone()
+        ranks = ranking.rank_all([("old", "舊", stale), ("new", "新", fresh)], NOW)
+        self.assertEqual([r.key for r in ranks], ["new", "old"])
+        self.assertEqual(ranks[1].tier, "待更新")
+        self.assertIsNone(ranks[1].remaining)       # 全部上限都重設過：不顯示 100%
+        self.assertEqual(ranks[1].remaining_text, "—")
 
     def test_fresh_read_unchanged(self):
         res = result(Metric("1 小時 後重設", ""), Metric("5小時用量上限（已使用）", "90%", 0.9))

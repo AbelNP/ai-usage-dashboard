@@ -132,7 +132,7 @@ def fmt_hours(hrs: Optional[float]) -> str:
 class Rank:
     key: str
     name: str
-    tier: str            # 推薦／快重設／可以用／省著用／暫停／免費方案／點數制／併入他家／未讀取
+    tier: str            # 推薦／快重設／可以用／省著用／暫停／免費方案／點數制／待更新／併入他家／未讀取
     remaining: Optional[float]  # 0~1；None＝不知道
     basis: str           # 以哪個上限為準
     reset_hours: Optional[float]
@@ -188,10 +188,17 @@ def rank_one(key: str, name: str, res: Optional[ProviderResult], now: Optional[d
         elif hrs is not None and hrs > 24 and remaining < 0.5:
             days = math.ceil(hrs / 24)
             advice += f"到重設前每天約 {remaining * 100 / days:.0f}%（{days} 天）。"
-        if passed:
-            advice = "讀取之後已經重設過（" + "、".join(
-                metrics[j].label.replace("（已使用）", "").replace("(used)", "").strip() for j in sorted(passed)) + \
-                "），數字是重設前的，按「讀取」更新。" + advice
+        if passed and tier != "暫停":
+            # 重設後應該有額度，但那只是推算、沒有真的讀到：不能排在剛讀到的服務前面
+            names = "、".join(metrics[j].label.replace("（已使用）", "").replace("(used)", "").strip()
+                             for j in sorted(passed))
+            tier = "待更新"
+            advice = f"讀取之後已經重設過（{names}），現在的額度要重新讀取才知道，按「讀取」更新。"
+            score = min(score, 0.25)  # 排在有新資料的服務、免費方案、點數制後面
+            if len(passed) == len(limits):
+                remaining, basis = None, ""  # 全部都重設過：剩多少不知道，不顯示 100%
+        elif passed:
+            advice = "（部分上限讀取後已重設，按「讀取」更新。）" + advice
         if res.raw.get("plan") == "free":
             score -= 0.15  # 免費方案的模型通常較弱：同樣有額度時，付費方案優先
             advice = "免費方案：" + advice

@@ -140,7 +140,7 @@ def gui_running(ports: tuple[int, ...] = ext_bridge.APP_PORTS) -> bool:
     return False
 
 
-def read_live(keys: list[str], settings: dict, timeout: float = 240.0, connect_wait: float = 35.0,
+def read_live(keys: list[str], settings: dict, timeout: float = 240.0, connect_wait: float = 8.0,
               opener: Optional[Callable[[str], None]] = None,
               ports: tuple[int, ...] = ext_bridge.APP_PORTS,
               log: Callable[[str], None] = lambda s: None) -> tuple[dict[str, ProviderResult], str]:
@@ -178,7 +178,7 @@ def read_live(keys: list[str], settings: dict, timeout: float = 240.0, connect_w
         bridge.listen()
         port = int(bridge.base.rsplit(":", 1)[1])
         if port in ports:
-            # 擴充功能每 30 秒會試著連線：等它連上就不用開觸發分頁
+            # 擴充功能每 30 秒會試著連線：等一下下（8 秒），連上就不用開觸發分頁；沒連上就直接開觸發分頁，不空等
             log("等待 Chrome 擴充功能連線…")
             bridge.wait_connected(connect_wait)
         channel = settings["web"].get("browser") or "chrome"

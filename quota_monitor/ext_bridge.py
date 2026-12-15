@@ -374,6 +374,15 @@ class Bridge:
             self._server.server_close()
             self._server = None
 
+    def cancel(self, why: str = "已停止讀取。") -> int:
+        """停止目前的讀取（伺服器照常開著，可以馬上再讀）：還沒讀完的網站回報 why，擴充功能會關掉分頁。
+        回傳停掉了幾次讀取。"""
+        with self._lock:
+            unfinished = [j for j in self._jobs.values() if not j.finished]
+        for j in unfinished:
+            self._finish(j, "", error=why)
+        return len(unfinished)
+
     def busy(self) -> bool:
         with self._lock:
             return any(not j.finished for j in self._jobs.values())

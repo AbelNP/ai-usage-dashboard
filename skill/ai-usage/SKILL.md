@@ -39,7 +39,7 @@ description: 查使用者各家 AI 訂閱（Claude、ChatGPT、Gemini、Grok、C
 - `status`／`read`：`sites[]`，每個有 `key`、`name`、`status`（ok／partial／error／empty；沒讀過是 none）、`plan`、
   `metrics[]`（`label`、`value`、`used_ratio` 0–1 或 null、`reset` 重設時間的文字）、`fetched_at`、`age`、`stale`、
   `notes`、`errors`；讀過的另有 `source`、`reliability`（高／中／低）；讀不到時另有 `diagnosis`（問題）和 `fix`（怎麼修）。
-- `recommend`：`ranking[]` 已依建議順序排好，有 `tier`（推薦／快重設／可以用／省著用／暫停／免費方案／點數制／併入他家／未讀取）、
+- `recommend`：`ranking[]` 已依建議順序排好，有 `tier`（推薦／快重設／可以用／省著用／暫停／免費方案／點數制／待更新／併入他家／未讀取）、
   `remaining`（最緊的上限剩餘比例 0–1 或 null）、`reset_in`、`advice`、`age`。
 - `api`：`providers[]`，格式同 `sites[]`（沒有 `stale`）。
 - `read`、`recommend` 有 `problem`：不是空字串時讀取沒有完整成功，把原因告訴使用者（常見：Chrome 沒開、擴充功能沒啟用、擴充功能忙碌中）。

@@ -496,7 +496,7 @@ class ExtensionDialog(tk.Toplevel):
 # ---------------------------------------------------------------- 建議排行
 
 TIER_COLORS = {"推薦": "#1E8E3E", "快重設": "#0B8043", "可以用": "#1A73E8", "省著用": "#E37400", "暫停": "#D93025",
-               "免費方案": "#5F6368", "點數制": "#7B61FF", "併入他家": "#9AA0A6", "未讀取": "#9AA0A6"}
+               "免費方案": "#5F6368", "點數制": "#7B61FF", "待更新": "#E37400", "併入他家": "#9AA0A6", "未讀取": "#9AA0A6"}
 
 
 class RankingDialog(tk.Toplevel):
@@ -859,8 +859,10 @@ class App(tk.Tk):
         self.notebook.pack(fill="both", expand=True, padx=8, pady=(6, 4))
         self.web_executor = ThreadPoolExecutor(max_workers=1)
         self.web_busy = False
+        self.web_progress = pipeline.ReadProgress()
         self.web_cards: dict[str, ProviderCard] = {}
         self.agy_retry = False
+        self.agy_reading = False
         self.agy_fail_reason = ""
         self.bridge = ext_bridge.Bridge()
         try:  # 先開好本機伺服器，擴充功能會自己連上，按「讀取」時就不用開分頁、不會把瀏覽器拉到前景
@@ -1015,6 +1017,7 @@ class App(tk.Tk):
                 lead = f"agy 指令讀取失敗（{self.agy_fail_reason}），改用瀏覽器讀取。"
                 self.agy_fail_reason = ""
             res = pipeline.finish_web_result(res, key, self.settings, lead_note=lead)
+            self.web_progress.record(key, res)
             self.web_cards[key].show_result(res)
             self._update_ranking_hint()
             self._update_deadline_bar()
@@ -1024,7 +1027,12 @@ class App(tk.Tk):
                 messagebox.showerror("網頁讀取", res, parent=self)
             if self.agy_retry:
                 self.agy_retry = False
-                self.read_web(["antigravity"], use_cli=False)
+                self.read_web(["antigravity"], use_cli=False, more=True)
+            elif self.web_progress.stopped:
+                for k in self.web_progress.pending():
+                    if k in self.web_cards:  # 還在等 agy 指令的那張：停止後就不等了
+                        self.web_cards[k].show_result(ProviderResult(
+                            web_reader.DEFAULT_SITES[k]["name"], errors=["已停止讀取。"]))
         elif kind == "update":
             self._update_checked(bool(key), res)
         elif kind == "agy_fail":
@@ -1033,7 +1041,7 @@ class App(tk.Tk):
             if self.web_busy:
                 self.agy_retry = True
             else:
-                self.read_web(["antigravity"], use_cli=False)
+                self.read_web(["antigravity"], use_cli=False, more=True)
         self._update_statusbar()
 
     # ---- 網頁額度
@@ -1042,6 +1050,10 @@ class App(tk.Tk):
         bar = ttk.Frame(tab, padding=(10, 8), style="Bg.TFrame")
         bar.pack(fill="x")
         ttk.Button(bar, text="▶ 全部讀取", command=lambda: self.read_web(None)).pack(side="left")
+        self.stop_btn = ttk.Button(bar, text="⏹ 停止", command=self.stop_web, state="disabled")
+        self.stop_btn.pack(side="left", padx=(6, 0))
+        self.retry_btn = ttk.Button(bar, text="↻ 重讀失敗的", command=self.retry_failed, state="disabled")
+        self.retry_btn.pack(side="left", padx=(6, 0))
         ttk.Button(bar, text="🧩 安裝擴充功能", command=self.open_extension_setup).pack(side="left", padx=(6, 0))
         ttk.Button(bar, text="🏆 建議用哪家", command=self.open_ranking).pack(side="left", padx=(6, 0))
         ttk.Button(bar, text="☑ 選擇項目", command=self.open_site_picker).pack(side="left", padx=(6, 0))
@@ -1330,17 +1342,26 @@ class App(tk.Tk):
         threading.Thread(target=job, daemon=True).start()
         return True
 
-    def read_web(self, keys: list[str] | None, use_cli: bool = True) -> None:
+    def read_web(self, keys: list[str] | None, use_cli: bool = True, more: bool = False) -> None:
+        """more：接著上一次讀取補讀（例如 agy 指令失敗改用瀏覽器讀 Antigravity），進度不歸零。"""
         sites_cfg = self.settings["web"]["sites"]
         if keys is None:
             keys = [k for k in web_reader.DEFAULT_SITES if sites_cfg.get(k, {}).get("enabled", True)]
             for k in web_reader.DEFAULT_SITES:
                 if k not in keys:
                     self.web_cards[k].set_disabled()
+        self.agy_reading = False
         if use_cli and "antigravity" in keys and self._read_agy():
             keys = [k for k in keys if k != "antigravity"]
+            self.agy_reading = True
         if not keys or not self._web_start():
             return
+        if more:
+            self.web_progress.add(keys)
+        else:
+            self.web_progress.start(keys)
+        if self.agy_reading:
+            self.web_progress.add(["antigravity"])
         for k in keys:
             self.web_cards[k].set_loading()
         sites = [self._web_site(k) for k in keys]
@@ -1403,9 +1424,37 @@ class App(tk.Tk):
         self.statusbar.configure(
             text=f"已開啟 {name} 的登入視窗：請在瀏覽器中登入，完成後關閉瀏覽器視窗，再按「讀取」。")
 
+    def _site_name(self, key: str) -> str:
+        return web_reader.DEFAULT_SITES.get(key, {}).get("name", key).replace(" 訂閱", "")
+
+    def _update_web_buttons(self) -> None:
+        if not hasattr(self, "stop_btn"):
+            return
+        busy = getattr(self, "web_busy", False)
+        can_stop = busy and self._web_mode() == "extension" and bool(self.web_progress.keys)
+        self.stop_btn.configure(state="normal" if can_stop else "disabled")
+        self.retry_btn.configure(state="normal" if not busy and self.web_progress.failed else "disabled")
+
+    def stop_web(self) -> None:
+        """「⏹ 停止」：讀完的卡片照常顯示，還沒讀完的改顯示上次的資料，可以馬上再按「讀取」。"""
+        if not self.web_busy:
+            return
+        self.web_progress.stopped = True
+        self.bridge.cancel("已停止讀取。")
+        self._update_statusbar()
+
+    def retry_failed(self) -> None:
+        keys = [k for k in self.web_progress.failed if k in self.web_cards]
+        if keys:
+            self.read_web(keys)
+
     def _update_statusbar(self) -> None:
+        self._update_web_buttons()
         if getattr(self, "web_busy", False) and not self.pending:
-            if self._web_mode() == "extension":
+            if self._web_mode() == "extension" and self.web_progress.keys:
+                self.statusbar.configure(text=self.web_progress.running_text(self._site_name)
+                                         + "（瀏覽器在背景分頁讀取，完成後自動關閉）")
+            elif self._web_mode() == "extension":
                 self.statusbar.configure(text="網頁讀取中…（瀏覽器會在背景分頁開啟各家用量頁面，完成後自動關閉）")
             else:
                 self.statusbar.configure(text="網頁操作進行中…（登入視窗開著時，請登入後關閉瀏覽器視窗）")
@@ -1415,7 +1464,8 @@ class App(tk.Tk):
         else:
             mins = self.settings.get("refresh_minutes", 0)
             auto = f"API 額度每 {mins} 分鐘自動更新" if mins else "API 自動更新已關閉"
-            self.statusbar.configure(text=f"完成。{self._health_summary()}{auto}。金鑰只會傳送到各家官方 API（api.deepseek.com、api.typesafe.ai、api.poe.com）。")
+            done = self.web_progress.summary_text(self._site_name) if hasattr(self, "web_progress") else ""
+            self.statusbar.configure(text=f"完成。{done}{self._health_summary()}{auto}。金鑰只會傳送到各家官方 API（api.deepseek.com、api.typesafe.ai、api.poe.com）。")
 
     def _health_summary(self) -> str:
         """狀態列的健康總覽：「健康：正常 8、注意 1、異常 2。」"""
@@ -1507,7 +1557,7 @@ class App(tk.Tk):
             self.overview.pack_configure(after=self.deadline_bar)
 
     OVERVIEW_TIER_COLOR = {"推薦": "#1E8E3E", "快重設": "#1A73E8", "可以用": "#1E8E3E", "省著用": "#E37400",
-                           "暫停": "#D93025", "免費方案": "#5F6368", "點數制": "#5F6368", "併入他家": "#9AA0A6",
+                           "暫停": "#D93025", "免費方案": "#5F6368", "點數制": "#5F6368", "待更新": "#E37400", "併入他家": "#9AA0A6",
                            "未讀取": "#9AA0A6"}
 
     def _update_overview(self) -> None:

@@ -84,3 +84,51 @@ def finish_web_result(res: ProviderResult, key: str, settings: dict,
                 stale.raw["diagnosis"] = diag
             res = stale
     return res
+
+
+class ReadProgress:
+    """一次「讀取」的進度（視窗版狀態列用）：讀完幾個、哪幾個失敗、還在讀哪幾個。"""
+
+    def __init__(self) -> None:
+        self.keys: list[str] = []
+        self.done: list[str] = []
+        self.failed: list[str] = []
+        self.stopped = False
+
+    def start(self, keys: list[str]) -> None:
+        self.keys, self.done, self.failed, self.stopped = list(keys), [], [], False
+
+    def add(self, keys: list[str]) -> None:
+        """讀取途中又加進來的網站（例如 agy 指令失敗，改用瀏覽器補讀 Antigravity）。"""
+        self.keys += [k for k in keys if k not in self.keys]
+
+    def record(self, key: str, res: ProviderResult) -> None:
+        if key not in self.keys or key in self.done:
+            return
+        self.done.append(key)
+        if res.errors:
+            self.failed.append(key)
+
+    def pending(self) -> list[str]:
+        return [k for k in self.keys if k not in self.done]
+
+    def running_text(self, name) -> str:
+        """「網頁讀取中：已完成 3／14（失敗 1）。還在讀：Claude、Gemini 等 11 個」"""
+        text = f"網頁讀取中：已完成 {len(self.done)}／{len(self.keys)}"
+        if self.failed:
+            text += f"（失敗 {len(self.failed)}）"
+        left = self.pending()
+        if left:
+            shown = "、".join(name(k) for k in left[:3])
+            text += f"。還在讀：{shown}" + (f" 等 {len(left)} 個" if len(left) > 3 else "")
+        return text + "。"
+
+    def summary_text(self, name) -> str:
+        """讀完之後：有失敗或按了停止才有字，否則空字串。"""
+        parts = []
+        if self.stopped:
+            parts.append(f"已停止讀取（讀完 {len(self.done) - len(self.failed)} 個）")
+        failed = [k for k in self.failed]
+        if failed:
+            parts.append(f"沒讀到：{'、'.join(name(k) for k in failed)}，可按「↻ 重讀失敗的」")
+        return "。".join(parts) + "。" if parts else ""
