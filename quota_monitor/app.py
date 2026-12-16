@@ -97,6 +97,7 @@ class ProviderCard(ttk.Frame):
         self.key = key
         self.font = font
         self.result: ProviderResult | None = None
+        self.disabled = False  # 顯示「已停用」中：重新啟用時要換回正常的樣子
         if name is None:
             name, color = BRAND[key]
         self.name = name
@@ -155,18 +156,32 @@ class ProviderCard(ttk.Frame):
         self.status.configure(text=text.lstrip("● "), foreground=color)  # 圓點只留健康燈號那一個
 
     def set_loading(self) -> None:
+        self.disabled = False
         self.set_status("loading")
 
     def set_disabled(self) -> None:
+        self.disabled = True
         self.set_status("disabled")
         self._clear()
         ttk.Label(self.body, text="此服務已在設定中停用。", style="Note.TLabel").grid(sticky="w")
+
+    def set_idle(self) -> None:
+        """回到「還沒讀」的樣子（例如在設定裡重新啟用、又沒有上次的資料可顯示）。"""
+        self.disabled = False
+        self.result = None
+        self.status.configure(text="")
+        self.set_health("idle")
+        self._clear()
+        self.footer.configure(text="ℹ 尚未讀取。" if self.is_web else "")
+        self.prov_text.configure(text="")
+        self._prov_tip = ""
 
     def _clear(self) -> None:
         for w in self.body.winfo_children():
             w.destroy()
 
     def show_result(self, res: ProviderResult) -> None:
+        self.disabled = False
         self.result = res
         status = res.status
         if self.is_web and isinstance(res.raw, dict) and res.raw.get("plan") == "free":
@@ -1253,6 +1268,7 @@ class App(tk.Tk):
             for key, v in vars_.items():
                 sites.setdefault(key, {})["enabled"] = bool(v.get())
             config.save_settings(self.settings)
+            self._revive_enabled_cards()
             self._layout_web_cards()
             self._update_ranking_hint()
             self._update_deadline_bar()
@@ -1673,8 +1689,19 @@ class App(tk.Tk):
     def open_settings(self) -> None:
         SettingsDialog(self, self.settings, on_save=self._after_settings_saved)
 
+    def _revive_enabled_cards(self) -> None:
+        """設定裡重新啟用的網站：不再顯示「已停用」，改顯示上次的資料（沒有就顯示「尚未讀取」）。"""
+        for key, card in self.web_cards.items():
+            if card.disabled and self._site_enabled(key):
+                res = web_cache.cached_result(key, why="剛重新啟用，還沒重新讀取。")
+                if res is not None:
+                    card.show_result(res)
+                else:
+                    card.set_idle()
+
     def _after_settings_saved(self) -> None:
         self.web_hint.configure(text=self._web_hint())
+        self._revive_enabled_cards()
         self._layout_web_cards()
         self._update_ranking_hint()
         self.refresh_var.set(self._refresh_label())
