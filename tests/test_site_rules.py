@@ -108,10 +108,6 @@ class SiteRulesTest(unittest.TestCase):
         self.assertIn("無法下載", msg)
         self.assertTrue(site_rules.UPDATE_URL.startswith("https://raw.githubusercontent.com/"))
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     @unittest.skipUnless(__import__("shutil").which("node"), "沒有 node")
     def test_python_and_extension_agree(self):
         """同一份規則，程式和擴充功能要同樣接受或同樣拒絕（以前 click_steps: null 程式收、擴充功能整份拒絕）。"""
@@ -132,3 +128,7 @@ if __name__ == "__main__":
                 py_ok = False
             self.assertEqual(py_ok, js_problem == "", f"{name}：Python {'收' if py_ok else '拒'}、JS「{js_problem}」")
         self.assertEqual(js_problems[0], "")  # 內建規則兩邊都收
+
+
+if __name__ == "__main__":
+    unittest.main()

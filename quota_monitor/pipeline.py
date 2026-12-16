@@ -76,10 +76,13 @@ def finish_web_result(res: ProviderResult, key: str, settings: dict,
                 res.notes.append(problem + "（這次的數字照常顯示，但下次讀不到時沒有備用資料）")
     elif res.errors or not res.metrics:
         reason = (res.errors or res.notes or ["讀不到用量"])[0]
-        stale: Optional[ProviderResult] = web_cache.cached_result(key, why=f"這次讀取失敗（{reason[:60]}）。")
+        why = "" if res.raw.get("system_event") == "cancelled" else f"這次讀取失敗（{reason[:60]}）。"
+        stale: Optional[ProviderResult] = web_cache.cached_result(key, why=why)
         if stale is not None:
             stale.errors = list(res.errors)
             stale.raw["last_attempt"] = res.raw  # 「詳細」裡看得到這次讀到什麼（只在記憶體，不寫進快取）
+            if res.raw.get("system_event"):
+                stale.raw["system_event"] = res.raw["system_event"]
             if diag:
                 stale.raw["diagnosis"] = diag
             res = stale

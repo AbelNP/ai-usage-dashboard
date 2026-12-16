@@ -37,9 +37,23 @@ def _hour24(period: Optional[str], hour: int) -> int:
     return hour
 
 
+AMPM_RE = re.compile(r"(\d{1,2}:\d{2})\s*([AaPp])\.?\s*[Mm]\b\.?")
+
+
 def hours_until(text: str, now: Optional[datetime] = None) -> Optional[float]:
-    """從「1 天 17 小時 後重設」「12/11（五）01:13」「2027-01-10 10:09」這類文字算出距今幾小時。"""
-    now = now or datetime.now()
+    """從「1 天 17 小時 後重設」「12/11（五）01:13」「2027-01-10 10:09」這類文字算出距今幾小時。
+
+    網頁上的日期時間不合理（2/30、25:00、12:99）就回傳 None，不會讓整張卡片或 aiud 出錯。
+    """
+    # 英文介面的「3:00 PM」：換成「下午 3:00」再算
+    text = AMPM_RE.sub(lambda m: ("下午 " if m.group(2) in "Pp" else "上午 ") + m.group(1), text)
+    try:
+        return _hours_until(text, now or datetime.now())
+    except (ValueError, OverflowError):
+        return None
+
+
+def _hours_until(text: str, now: datetime) -> Optional[float]:
     d, h, mi = DAYS_RE.search(text), HOURS_RE.search(text), MINS_RE.search(text)
     if (d or h or mi) and not ISO_RE.search(text) and not re.search(r"\d:\d{2}", text):
         return ((int(d.group(1)) * 24 if d else 0) + (int(h.group(1)) if h else 0)
@@ -73,7 +87,10 @@ def _month_day(now: datetime, month: int, day: int, hour: int, minute: int) -> O
     except ValueError:
         return None
     if t < now - timedelta(days=1):  # 12 月看到「1/10」＝明年
-        t = t.replace(year=now.year + 1)
+        try:
+            t = t.replace(year=now.year + 1)
+        except ValueError:  # 2/29 跨到平年：日期不存在
+            return None
     return t
 
 

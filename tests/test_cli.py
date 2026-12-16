@@ -244,5 +244,38 @@ class GuiDetectTests(unittest.TestCase):
         self.assertFalse(cli.gui_running(()))
 
 
+class JsonProblemTests(TempAppData):
+    def test_json_output_stays_json_when_read_cannot_start(self):
+        """--json 時就算還沒同意或模式不對，stdout 也要是合法 JSON（AI skill 用 json.loads 讀）。"""
+        for argv, field in ((("read", "claude", "--json"), "sites"), (("recommend", "--live", "--json"), "ranking")):
+            code, out, err = run(*argv)
+            self.assertEqual(code, 1, argv)
+            data = json.loads(out)
+            self.assertEqual(data["schema"], cli.JSON_SCHEMA)
+            self.assertIn("同意", data["problem"])
+            self.assertEqual(data[field], [])
+            self.assertIn("同意", err)
+
+    def test_no_sites_does_not_start_bridge(self):
+        with mock.patch.object(cli.ext_bridge, "Bridge") as bridge:
+            self.assertEqual(cli.read_live([], config.load_settings()), ({}, ""))
+            bridge.assert_not_called()
+
+
+class SettingsMigrationTests(TempAppData):
+    def test_reset_times_have_no_personal_defaults(self):
+        """新安裝：Grok／Higgsfield 重設時間是空的；舊使用者升級後保留原本在用的時間。"""
+        s = config.load_settings()
+        self.assertEqual(s["web"]["weekly_reset"], {})
+        self.assertEqual(s["web"]["monthly_reset"], {})
+        config.config_path().write_text(json.dumps({"schema": 9, "web": {}}), encoding="utf-8")
+        old = config.load_settings()
+        self.assertIn("grok", old["web"]["weekly_reset"])
+        self.assertIn("higgsfield", old["web"]["monthly_reset"])
+        self.assertEqual(config.DEFAULT_SETTINGS["web"]["weekly_reset"], {})  # 預設值沒被改到
+        config.config_path().write_text(json.dumps({"schema": config.SCHEMA, "web": {}}), encoding="utf-8")
+        self.assertEqual(config.load_settings()["web"]["weekly_reset"], {})
+
+
 if __name__ == "__main__":
     unittest.main()

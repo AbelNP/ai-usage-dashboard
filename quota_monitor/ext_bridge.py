@@ -69,6 +69,17 @@ NO_EXTENSION = ("沒有收到擴充功能的回應。請確認：① 已在平�
                 "③ 上一次的讀取已經結束。")
 
 
+def system_event(error: str) -> str:
+    """錯誤訊息屬於哪一種「程式和擴充功能之間」的狀況；不是的話回傳空字串。"""
+    if error == EXT_BUSY:
+        return "ext_busy"
+    if error == NO_EXTENSION:
+        return "no_extension"
+    if error in (PAIR_MISMATCH, UNPAIRED):
+        return "pair_error"
+    return ""
+
+
 # ---------------------------------------------------------------- 擴充功能檔案
 
 def bundled_extension_dir() -> Path:
@@ -227,6 +238,7 @@ class Job:
     busy: threading.Event = field(default_factory=threading.Event)  # 擴充功能回覆「正在忙」
     ext_version: str = ""
     finished: bool = False
+    cancelled: bool = False  # 使用者按了「停止」
     last_activity: float = field(default_factory=time.monotonic)
 
 
@@ -380,6 +392,7 @@ class Bridge:
         with self._lock:
             unfinished = [j for j in self._jobs.values() if not j.finished]
         for j in unfinished:
+            j.cancelled = True
             self._finish(j, "", error=why)
         return len(unfinished)
 
@@ -433,10 +446,14 @@ class Bridge:
         if sent:
             self.last_route = "常駐連線"
         if sent and self._wait_hello_or_busy(job, WS_HELLO_TIMEOUT):
+            if job.finished:
+                return
             if job.busy.is_set() and not job.hello.is_set():
                 self._finish(job, "", error=EXT_BUSY)
                 return
         elif not job.hello.is_set():
+            if job.finished:  # 等待期間按了「停止」：不要再開觸發分頁
+                return
             if use_ws:
                 self.last_route = "觸發分頁"
                 if not self._open_trigger(job, url, channel):
@@ -459,7 +476,7 @@ class Bridge:
     def _wait_hello_or_busy(job: Job, timeout: float) -> bool:
         end = time.monotonic() + timeout
         while time.monotonic() < end:
-            if job.hello.is_set() or job.busy.is_set():
+            if job.hello.is_set() or job.busy.is_set() or job.finished:
                 return True
             time.sleep(0.05)
         return job.hello.is_set() or job.busy.is_set()
@@ -482,8 +499,14 @@ class Bridge:
             ws = self._ws
             if ws is not None and not ws.closed:
                 ws.send_text(json.dumps({"type": "cancel", "token": job.token}))
+        # 停止／擴充功能沒裝／忙碌／配對錯誤是程式和擴充功能之間的狀況，不是網站的問題：
+        # 標記起來，診斷就不會誤報「頁面沒有載入完成」
+        event = "cancelled" if job.cancelled else system_event(error)
         for k in left:
-            job.on_result(k, ProviderResult(job.sites[k][0], errors=[error or "擴充功能沒有回傳這個網站的結果。"]))
+            res = ProviderResult(job.sites[k][0], errors=[error or "擴充功能沒有回傳這個網站的結果。"])
+            if event:
+                res.raw["system_event"] = event
+            job.on_result(k, res)
         job.on_done(done_msg)
 
     # 由 Handler 呼叫

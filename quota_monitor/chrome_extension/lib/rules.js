@@ -21,12 +21,16 @@ async function loadBundledRules() {
 // 欄位寫 null 和沒寫一樣。回傳空字串＝可以用；否則回傳哪裡不對。
 const RULE_SITE_REGEX = ["must", "expect", "done", "click_done"];
 const RULE_SITE_FLAGS = ["strict", "bg_reload_first", "menu"];
+// 只有一邊認得、或兩邊意思不同的寫法（和程式的 _PY_ONLY_REGEX 同一份）：兩邊都不收
+//（例如 \Z 在 JavaScript 是字母 Z、(?<名稱>…) Python 不認得）
+const RULE_NOT_SHARED = /\(\?P[<=]|\(\?#|\(\?[aiLmsux-]+[):]|\(\?>|\\[AZz]|[*+?}][+]|\(\?<(?![=!])/;
 
 function rulesProblem(r) {
   const has = (o, k) => o[k] !== undefined && o[k] !== null;
   const re = (where, x) => {
     if (typeof x !== "string" || x.length > 600) return where + " 必須是 600 字以內的文字";
-    try { new RegExp(x, "i"); return ""; } catch (e) { return where + " 不是正確的正規表示式"; }
+    try { new RegExp(x, "i"); } catch (e) { return where + " 不是正確的正規表示式"; }
+    return RULE_NOT_SHARED.test(x) ? where + " 用了程式和擴充功能不共通的寫法" : "";
   };
   if (!r || typeof r !== "object" || Array.isArray(r)) return "規則不是物件";
   if (r.format !== RULE_FORMAT) return "格式版本不對";

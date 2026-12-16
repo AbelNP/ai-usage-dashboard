@@ -154,15 +154,22 @@ def read_live(keys: list[str], settings: dict, timeout: float = 240.0, connect_w
     lock = threading.Lock()
 
     def on_result(k: str, r: ProviderResult) -> None:
-        failed = bool(r.errors) or not r.metrics
+        res = finish_web_result(r, k, settings)
         with lock:
-            results[k] = finish_web_result(r, k, settings)
+            results[k] = res
+        # 解析之後才判斷（kling、manus 這類網站要經過專用解析才有數字）
+        failed = bool(failed_keys({k: res}, [k]))
         name = web_reader.DEFAULT_SITES[k]["name"]
         log(f"  讀取失敗：{name}" if failed else f"  已讀到 {name}")
 
     def on_done(m: str) -> None:
-        msg["text"] = m or ""
-        done.set()
+        with lock:
+            if not done.is_set():
+                msg["text"] = m or ""
+                done.set()
+
+    if not keys:  # 沒有啟用任何網站：不用開擴充功能連線
+        return {}, ""
 
     if ports and gui_running(ports):
         # 視窗版占用了固定埠、擴充功能也連在視窗版上：不用等擴充功能連過來，直接用隨機埠＋觸發分頁
@@ -184,9 +191,14 @@ def read_live(keys: list[str], settings: dict, timeout: float = 240.0, connect_w
         channel = settings["web"].get("browser") or "chrome"
         bridge.start([site_tuple(settings, k) for k in keys], channel, on_result, on_done)
         if not done.wait(timeout):
-            msg["text"] = f"等了 {int(timeout)} 秒還沒讀完（Chrome 有開嗎？擴充功能有啟用嗎？）"
+            with lock:
+                if not done.is_set():
+                    msg["text"] = f"等了 {int(timeout)} 秒還沒讀完（Chrome 有開嗎？擴充功能有啟用嗎？）"
+                    done.set()
     except Exception as exc:  # noqa: BLE001
-        msg["text"] = f"無法開始讀取：{describe_error(exc)}"
+        with lock:
+            msg["text"] = f"無法開始讀取：{describe_error(exc)}"
+            done.set()
     finally:
         bridge.shutdown()
     with lock:
@@ -234,17 +246,26 @@ def cmd_status(args, settings, out) -> int:
     return EXIT_OK
 
 
-def _can_read_live(settings, err) -> bool:
-    """aiud read、recommend --live 開始讀之前的檢查：要先在視窗版同意使用說明，而且要用「平常的 Chrome＋擴充功能」。"""
+def live_problem(settings) -> str:
+    """aiud read、recommend --live 開始讀之前的檢查：要先在視窗版同意使用說明，而且要用「平常的 Chrome＋擴充功能」。
+    可以讀就回傳空字串。"""
     if not settings["web"].get("consent"):
-        print("還沒同意網頁額度的使用說明：請先打開 AI Usage Dashboard 按一次「讀取」並同意，之後才能用 aiud read。",
-              file=err)
-        return False
+        return "還沒同意網頁額度的使用說明：請先打開 AI Usage Dashboard 按一次「讀取」並同意，之後才能用 aiud read。"
     if web_mode(settings) != "extension":
         # 專用瀏覽器設定檔模式：使用者想把帳號和平常的 Chrome 分開，CLI 不能改用平常的 Chrome 去讀
-        print("CLI 只支援「平常的 Chrome＋擴充功能」模式（設定 → 網頁讀取）。", file=err)
-        return False
-    return True
+        return "CLI 只支援「平常的 Chrome＋擴充功能」模式（設定 → 網頁讀取）。"
+    return ""
+
+
+def _can_read_live(settings, args, out, err, payload: dict) -> bool:
+    """不能讀就把原因印到 stderr；--json 時 stdout 照樣輸出一份合法的 JSON（problem 寫原因），AI 才讀得懂。"""
+    problem = live_problem(settings)
+    if not problem:
+        return True
+    print(problem, file=err)
+    if args.json:
+        emit({**payload, "problem": problem}, True, lambda: None, out)
+    return False
 
 
 def failed_keys(results: dict[str, Optional[ProviderResult]], keys: list[str]) -> list[str]:
@@ -267,7 +288,7 @@ def live_exit(keys: list[str], failed: list[str], problem: str, got_any: bool) -
 
 def cmd_read(args, settings, out, err) -> int:
     keys = pick_sites(args.sites, settings)
-    if not _can_read_live(settings, err):
+    if not _can_read_live(settings, args, out, err, {"sites": [], "failed": keys}):
         return EXIT_ERROR
     log = (lambda s: print(s, file=err)) if not args.quiet else (lambda s: None)
     results, problem = read_live(keys, settings, timeout=args.timeout, log=log)
@@ -317,7 +338,7 @@ def cmd_recommend(args, settings, out, err) -> int:
     failed: list[str] = []
     code = EXIT_OK
     if args.live:
-        if not _can_read_live(settings, err):
+        if not _can_read_live(settings, args, out, err, {"ranking": [], "failed": keys}):
             return EXIT_ERROR
         live, problem = read_live(keys, settings, timeout=args.timeout,
                                   log=(lambda s: print(s, file=err)) if not args.quiet else (lambda s: None))

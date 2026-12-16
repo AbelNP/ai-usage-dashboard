@@ -86,6 +86,7 @@ aiud recommend --live --json -q --timeout 300
 - `stale`：`true` 表示是舊資料（快取，或超過 60 分鐘沒更新）。
 - `source`、`reliability`（高／中／低）在讀過時才有；`diagnosis`（問題）和 `fix`（怎麼修）只在讀不到時才有。
 - `problem`、`failed` 只有 `read` 有：`problem` 是整體的問題（例如擴充功能沒回應），`failed` 是這次沒讀到新資料的網站代號。
+  還沒同意使用說明、或不是擴充功能模式而不能開始讀時，`--json` 照樣輸出 JSON：`sites` 是空的、`problem` 寫原因，結束碼 1。
 
 `recommend`：
 

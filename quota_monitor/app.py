@@ -162,9 +162,10 @@ class ProviderCard(ttk.Frame):
         self.set_status("loading")
 
     def set_disabled(self) -> None:
+        self.set_idle()  # 清掉上次的結果、燈號和說明，健康總覽才不會算到停用的卡片
+        self.footer.configure(text="")
         self.disabled = True
         self.set_status("disabled")
-        self._clear()
         ttk.Label(self.body, text="此服務已在設定中停用。", style="Note.TLabel").grid(sticky="w")
 
     def set_refresh_enabled(self, enabled: bool) -> None:
@@ -211,6 +212,9 @@ class ProviderCard(ttk.Frame):
             row += 1
         diag = res.raw.get("diagnosis") if isinstance(res.raw, dict) else None
         errors = list(res.errors)
+        stopped = isinstance(res.raw, dict) and res.raw.get("system_event") == "cancelled"
+        if stopped:
+            errors = []  # 使用者自己按了停止：不用紅字，寫在下方說明
         if diag:
             # 主動診斷：哪一種問題＋怎麼修
             ttk.Label(self.body, text=f"{diag['icon']} {diag['title']}", style="UrgentBanner.TLabel",
@@ -229,6 +233,8 @@ class ProviderCard(ttk.Frame):
                       justify="left").grid(row=row, column=0, columnspan=2, sticky="w", pady=2)
             row += 1
         notes = list(res.notes)
+        if stopped:
+            notes.insert(0, "已停止讀取。" if res.metrics else "已停止讀取，這次沒有讀取。")
         if res.status == "empty" and not self.is_web:
             notes.append("不知道怎麼取得金鑰？按右上角「❓ 使用說明」。")
         self.footer.configure(text="\n".join("ℹ\u00a0" + n for n in notes))
@@ -688,7 +694,7 @@ class SettingsDialog(tk.Toplevel):
                      values=["週" + d for d in web_reader.WEEKDAYS]).pack(side="left")
         self.grok_time = tk.StringVar(value=gr.get("time", ""))
         ttk.Entry(wbox, textvariable=self.grok_time, width=7).pack(side="left", padx=6)
-        ttk.Label(wbox, text="（24 小時制，例如 01:13；留空則照網頁顯示）").pack(side="left")
+        ttk.Label(wbox, text="（24 小時制，例如 09:00；留空則照網頁顯示）").pack(side="left")
         row += 1
         ttk.Label(f, text="Higgsfield 點數").grid(row=row, column=0, sticky="w", pady=(6, 0))
         hbox = ttk.Frame(f)
@@ -773,7 +779,7 @@ class SettingsDialog(tk.Toplevel):
             if t:
                 parts = t.replace("：", ":").split(":")
                 if len(parts) != 2 or not all(p.isdigit() for p in parts) or int(parts[0]) > 23 or int(parts[1]) > 59:
-                    raise ValueError("Grok 每週重設時間請用 24 小時制的「時:分」，例如 01:13")
+                    raise ValueError("Grok 每週重設時間請用 24 小時制的「時:分」，例如 09:00")
                 t = f"{int(parts[0]):02d}:{int(parts[1]):02d}"
             web.setdefault("weekly_reset", {})["grok"] = {
                 "weekday": web_reader.WEEKDAYS.index(self.grok_weekday.get()[-1]), "time": t}
@@ -786,7 +792,7 @@ class SettingsDialog(tk.Toplevel):
                 parts = htm.split(":")
                 if (not hd.isdigit() or not 1 <= int(hd) <= 31 or len(parts) != 2
                         or not all(p.isdigit() for p in parts) or int(parts[0]) > 23 or int(parts[1]) > 59):
-                    raise ValueError("Higgsfield 每月重設請填日期（1~31）和 24 小時制時間，例如 27 號 02:19")
+                    raise ValueError("Higgsfield 每月重設請填日期（1~31）和 24 小時制時間，例如 15 號 09:00")
                 web.setdefault("monthly_reset", {})["higgsfield"] = {
                     "day": int(hd), "time": f"{int(parts[0]):02d}:{int(parts[1]):02d}"}
             else:
@@ -884,6 +890,8 @@ class App(tk.Tk):
         self.web_cards: dict[str, ProviderCard] = {}
         self.agy_retry = False
         self.agy_reading = False
+        self.browser_running = False  # 擴充功能／專用瀏覽器的讀取還沒結束（web_done 還沒來）
+        self.read_gen = 0  # 第幾次「讀取」：停止或重讀之後，舊的 agy 結果晚到就丟掉
         self.agy_fail_reason = ""
         self.bridge = ext_bridge.Bridge()
         try:  # 先開好本機伺服器，擴充功能會自己連上，按「讀取」時就不用開分頁、不會把瀏覽器拉到前景
@@ -1017,11 +1025,23 @@ class App(tk.Tk):
                     self.pending.discard(key)
                 if key in self.cards:
                     self.cards[key].show_result(ProviderResult(BRAND[key][0], errors=[msg]))
-            elif kind == "web" and key in self.web_cards:
+            elif kind in ("agy", "agy_fail") and key != self.read_gen:
+                pass  # 停止或重讀之前的 agy 結果：不管它
+            elif (kind == "web" and key in self.web_cards) or kind == "agy":
+                key = "antigravity" if kind == "agy" else key
                 name = web_reader.DEFAULT_SITES.get(key, {}).get("name", key)
-                self.web_cards[key].show_result(ProviderResult(name, errors=[msg]))
+                failed = ProviderResult(name, errors=[msg])
+                self.web_progress.record(key, failed)
+                self.web_cards[key].show_result(failed)
+                if kind == "agy":
+                    self.agy_reading = False
+                    self._web_idle()
+            elif kind == "agy_fail":
+                self.agy_reading = False
+                self._web_idle()
             elif kind == "web_done":
-                self.web_busy = False
+                self.browser_running = False
+                self._web_idle()
             self._update_statusbar()
         except Exception:  # noqa: BLE001 - 連顯示錯誤都失敗：至少不要讓輪詢停掉
             pass
@@ -1032,38 +1052,68 @@ class App(tk.Tk):
                 self.pending.discard(key)
             self.cards[key].show_result(res)
         elif kind == "web":
-            # 和 aiud 共用同一份後處理（pipeline.py）：解析 → 套用設定 → 方案 → 診斷 → 快取
-            lead = ""
-            if key == "antigravity" and self.agy_fail_reason and not res.raw.get("source"):
-                lead = f"agy 指令讀取失敗（{self.agy_fail_reason}），改用瀏覽器讀取。"
-                self.agy_fail_reason = ""
-            res = pipeline.finish_web_result(res, key, self.settings, lead_note=lead)
-            self.web_progress.record(key, res)
-            self.web_cards[key].show_result(res)
-            self._update_ranking_hint()
-            self._update_deadline_bar()
+            self._show_web(key, res)
+        elif kind == "agy":
+            # agy 指令讀到的 Antigravity；key 是當時的讀取編號（停止或重讀之後晚到的就丟掉）
+            if key == self.read_gen and self.agy_reading:
+                self.agy_reading = False
+                self._show_web("antigravity", res)
+                self._web_idle()
         elif kind == "web_done":
-            self.web_busy = False
-            if res:
+            self.browser_running = False
+            if res and not self.web_progress.stopped:
                 messagebox.showerror("網頁讀取", res, parent=self)
-            if self.agy_retry:
-                self.agy_retry = False
-                self.read_web(["antigravity"], use_cli=False, more=True)
-            elif self.web_progress.stopped:
-                for k in self.web_progress.pending():
-                    if k in self.web_cards:  # 還在等 agy 指令的那張：停止後就不等了
-                        self.web_cards[k].show_result(ProviderResult(
-                            web_reader.DEFAULT_SITES[k]["name"], errors=["已停止讀取。"]))
+            self._finish_pending(res)
+            self._web_idle()
         elif kind == "update":
             self._update_checked(bool(key), res)
         elif kind == "agy_fail":
-            # agy 指令讀不到：改用原本的瀏覽器讀取（正在讀其他網站就等讀完再補）
-            self.agy_fail_reason = res
-            if self.web_busy:
-                self.agy_retry = True
-            else:
-                self.read_web(["antigravity"], use_cli=False, more=True)
+            # agy 指令讀不到：改用原本的瀏覽器讀取（正在讀其他網站就等讀完再補；按了停止就不補）
+            if key == self.read_gen and self.agy_reading:
+                self.agy_reading = False
+                self.agy_fail_reason = res
+                if not self.web_progress.stopped:
+                    self.agy_retry = True
+                self._web_idle()
         self._update_statusbar()
+
+    def _show_web(self, key: str, res: ProviderResult) -> None:
+        # 和 aiud 共用同一份後處理（pipeline.py）：解析 → 套用設定 → 方案 → 診斷 → 快取
+        lead = ""
+        if key == "antigravity" and self.agy_fail_reason and not res.raw.get("source"):
+            lead = f"agy 指令讀取失敗（{self.agy_fail_reason}），改用瀏覽器讀取。"
+            self.agy_fail_reason = ""
+        res = pipeline.finish_web_result(res, key, self.settings, lead_note=lead)
+        self.web_progress.record(key, res)
+        self.web_cards[key].show_result(res)
+        self._update_ranking_hint()
+        self._update_deadline_bar()
+
+    def _finish_pending(self, msg: str = "", only: list[str] | None = None) -> None:
+        """讀取結束（或停止）時還沒有結果的卡片：不要一直停在「查詢中」，改顯示上次的資料或原因。"""
+        stopped = self.web_progress.stopped
+        for k in self.web_progress.pending():
+            if only is not None and k not in only:
+                continue
+            if k == "antigravity" and (self.agy_reading or self.agy_retry):
+                continue  # agy 指令還在讀，或等一下要改用瀏覽器補讀
+            if k not in self.web_cards:
+                continue
+            res = ProviderResult(web_reader.DEFAULT_SITES[k]["name"],
+                                 errors=["已停止讀取。" if stopped else (msg or "沒有讀到這個網站的結果。")])
+            if stopped:
+                res.raw["system_event"] = "cancelled"
+            self._show_web(k, res)
+
+    def _web_idle(self) -> None:
+        """瀏覽器和 agy 指令都讀完了：解除「讀取中」；agy 失敗的話接著用瀏覽器補讀 Antigravity。"""
+        if self.browser_running or self.agy_reading:
+            return
+        self.web_busy = False
+        if self.agy_retry:
+            self.agy_retry = False
+            if not self.web_progress.stopped:
+                self.read_web(["antigravity"], use_cli=False, more=True)
 
     # ---- 網頁額度
     def _build_web_tab(self) -> ttk.Frame:
@@ -1349,7 +1399,7 @@ class App(tk.Tk):
         self.web_busy = True
         return True
 
-    def _read_agy(self) -> bool:
+    def _read_agy(self, gen: int) -> bool:
         """有裝 Antigravity 的 agy 指令就用它讀（背景執行）；回傳 False＝沒裝，照舊用瀏覽器。"""
         if not self.settings["web"].get("antigravity_cli", True) or not agy_cli.find_agy():
             return False
@@ -1358,9 +1408,9 @@ class App(tk.Tk):
 
         def job():
             try:
-                self.results.put(("web", "antigravity", agy_cli.read_usage(name, url)))
+                self.results.put(("agy", gen, agy_cli.read_usage(name, url)))
             except Exception as exc:  # noqa: BLE001
-                self.results.put(("agy_fail", None, str(exc) or describe_error(exc)))
+                self.results.put(("agy_fail", gen, str(exc) or describe_error(exc)))
 
         threading.Thread(target=job, daemon=True).start()
         return True
@@ -1373,21 +1423,24 @@ class App(tk.Tk):
             for k in web_reader.DEFAULT_SITES:
                 if k not in keys:
                     self.web_cards[k].set_disabled()
-        self.agy_reading = False
-        if use_cli and "antigravity" in keys and self._read_agy():
-            keys = [k for k in keys if k != "antigravity"]
-            self.agy_reading = True
+        # 先確認沒有其他讀取在跑、已同意條款，才開始任何讀取（包含 agy 指令）
         if not keys or not self._web_start():
             return
         if more:
             self.web_progress.add(keys)
         else:
+            self.read_gen += 1
             self.web_progress.start(keys)
-        if self.agy_reading:
-            self.web_progress.add(["antigravity"])
+        if use_cli and "antigravity" in keys and self._read_agy(self.read_gen):
+            keys = [k for k in keys if k != "antigravity"]
+            self.agy_reading = True
+        if not keys:  # 只讀 Antigravity，而且用 agy 指令：等它讀完才解除「讀取中」
+            self._update_statusbar()
+            return
         for k in keys:
             self.web_cards[k].set_loading()
         sites = [self._web_site(k) for k in keys]
+        self.browser_running = True
         if self._web_mode() == "extension":
             try:
                 self.bridge.start(sites, self.settings["web"].get("browser") or "chrome",
@@ -1433,6 +1486,7 @@ class App(tk.Tk):
             return
         if not self._web_start():
             return
+        self.browser_running = True
         opts = self._web_options()
 
         def job():
@@ -1444,6 +1498,7 @@ class App(tk.Tk):
             self.results.put(("web_done", None, err))
 
         self.web_executor.submit(job)
+        self._update_web_buttons()
         self.statusbar.configure(
             text=f"已開啟 {name} 的登入視窗：請在瀏覽器中登入，完成後關閉瀏覽器視窗，再按「讀取」。")
 
@@ -1454,7 +1509,8 @@ class App(tk.Tk):
         if not hasattr(self, "stop_btn"):
             return
         busy = getattr(self, "web_busy", False)
-        can_stop = busy and self._web_mode() == "extension" and bool(self.web_progress.keys)
+        can_stop = busy and bool(self.web_progress.pending()) and (
+            self._web_mode() == "extension" or (self.agy_reading and not self.browser_running))
         self.stop_btn.configure(state="normal" if can_stop else "disabled")
         self.retry_btn.configure(state="normal" if not busy and self.web_progress.failed else "disabled")
         # 讀取中：「▶ 全部讀取」和每張網頁卡片的 ⟳ 都變灰色，讀完（或按停止）才能再按
@@ -1467,7 +1523,13 @@ class App(tk.Tk):
         if not self.web_busy:
             return
         self.web_progress.stopped = True
-        self.bridge.cancel("已停止讀取。")
+        self.agy_retry = False
+        if self.agy_reading:  # agy 指令停不下來：不等它，晚到的結果會被丟掉
+            self.agy_reading = False
+            self._finish_pending(only=["antigravity"])
+        if self.browser_running and self._web_mode() == "extension":
+            self.bridge.cancel("已停止讀取。")
+        self._web_idle()
         self._update_statusbar()
 
     def retry_failed(self) -> None:
@@ -1702,8 +1764,10 @@ class App(tk.Tk):
 
     def _revive_enabled_cards(self) -> None:
         """設定裡重新啟用的網站：不再顯示「已停用」，改顯示上次的資料（沒有就顯示「尚未讀取」）。"""
+        reading = self.web_progress.pending() if self.web_busy else []
         for key, card in self.web_cards.items():
-            if card.disabled and self._site_enabled(key):
+            # 剛重新啟用的（包括程式啟動前就停用、所以沒載入快取的）；正在讀的那張不動
+            if self._site_enabled(key) and (card.disabled or card.result is None) and key not in reading:
                 res = web_cache.cached_result(key, why="剛重新啟用，還沒重新讀取。")
                 if res is not None:
                     card.show_result(res)
@@ -1715,6 +1779,8 @@ class App(tk.Tk):
         self._revive_enabled_cards()
         self._layout_web_cards()
         self._update_ranking_hint()
+        self._update_deadline_bar()
+        self._update_web_buttons()
         self.refresh_var.set(self._refresh_label())
         self._schedule_auto()
         self.refresh_all()

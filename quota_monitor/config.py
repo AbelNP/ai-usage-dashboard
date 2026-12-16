@@ -21,7 +21,7 @@ except ImportError:  # pragma: no cover
 SERVICE = "AIQuotaMonitor"
 SECRET_FIELDS = ("api_key", "admin_key")
 
-SCHEMA = 9  # 9：Claude 用量改在設定視窗（/new#settings/usage）； 8：Manus 改開「用量與計費」； 7：Google Flow 每日＋每月點數、Higgsfield 每月重設；6：Higgsfield 每月點數改為 1000；2：API 只保留 DeepSeek、改用 Chrome；3：預設用擴充功能；4、5：ChatGPT 改讀用量頁
+SCHEMA = 10  # 10：Grok／Higgsfield 重設時間不再有預設值（舊使用者保留原本的）；9：Claude 用量改在設定視窗（/new#settings/usage）； 8：Manus 改開「用量與計費」； 7：Google Flow 每日＋每月點數、Higgsfield 每月重設；6：Higgsfield 每月點數改為 1000；2：API 只保留 DeepSeek、改用 Chrome；3：預設用擴充功能；4、5：ChatGPT 改讀用量頁
 
 DEFAULT_SETTINGS = {
     "schema": SCHEMA,
@@ -41,13 +41,14 @@ DEFAULT_SETTINGS = {
         "headless": False,
         "sites": {},  # {key: {"enabled": bool, "url": str}}；空的就用 web_reader.DEFAULT_SITES
         # 網頁只寫日期、沒寫時間的每週重設：{key: {"weekday": 0~6（0＝週一）, "time": "HH:MM"}}
-        "weekly_reset": {"grok": {"weekday": 4, "time": "01:13"}},
+        # 每個帳號依訂閱時間不同：預設空白，由使用者在「設定 → 網頁讀取」填
+        "weekly_reset": {},
         # 只顯示剩餘點數的網站：方案每月總點數，用來算出已使用的比例
         "credit_totals": {"higgsfield": 1000, "flow": 1000},
         # 每天另外送的點數（Google AI Pro：Flow 每天 50 點＋每月 1,000 點）
         "credit_daily": {"flow": 50},
         # 網頁沒寫重設時間的點數制網站：每月幾號幾點重設（本機時間）
-        "monthly_reset": {"higgsfield": {"day": 27, "time": "02:19"}},
+        "monthly_reset": {},
     },
 }
 
@@ -71,7 +72,7 @@ def config_path() -> Path:
 
 
 def _merge(default: dict, loaded: dict) -> dict:
-    out = dict(default)
+    out = json.loads(json.dumps(default))  # 深複製：之後修改設定不會改到 DEFAULT_SETTINGS
     for k, v in loaded.items():
         if isinstance(v, dict) and isinstance(default.get(k), dict):
             out[k] = _merge(default[k], v)
@@ -89,6 +90,11 @@ def load_settings() -> dict:
         except (OSError, ValueError):
             pass
     return json.loads(json.dumps(DEFAULT_SETTINGS))
+
+
+# 舊版（schema 9 以前）的預設值：只用來讓已經在用的人升級後維持原樣，新安裝的不會有
+_OLD_GROK_RESET = {"weekday": 4, "time": "01:13"}
+_OLD_HIGGSFIELD_RESET = {"day": 27, "time": "02:19"}
 
 
 def _migrate(settings: dict, schema: int) -> dict:
@@ -113,7 +119,7 @@ def _migrate(settings: dict, schema: int) -> dict:
         web = settings["web"]
         web.setdefault("credit_totals", {}).setdefault("flow", 1000)
         web.setdefault("credit_daily", {}).setdefault("flow", 50)
-        web.setdefault("monthly_reset", {}).setdefault("higgsfield", {"day": 27, "time": "02:19"})
+        web.setdefault("monthly_reset", {}).setdefault("higgsfield", dict(_OLD_HIGGSFIELD_RESET))
     if schema < 8:
         manus = settings["web"]["sites"].get("manus")
         if manus and manus.get("url") in ("https://manus.im/app", "https://manus.im/app/"):
@@ -122,6 +128,11 @@ def _migrate(settings: dict, schema: int) -> dict:
         claude = settings["web"]["sites"].get("claude")
         if claude and claude.get("url") in ("https://claude.ai/settings/usage", "https://claude.ai/settings/usage/"):
             claude["url"] = ""  # 空白＝使用新的預設網址
+    if schema < 10:
+        # 舊版把 Grok／Higgsfield 的重設時間寫成預設值、不一定有存進 config.json：照舊保留，升級後卡片不會突然變樣
+        web = settings["web"]
+        web.setdefault("weekly_reset", {}).setdefault("grok", dict(_OLD_GROK_RESET))
+        web.setdefault("monthly_reset", {}).setdefault("higgsfield", dict(_OLD_HIGGSFIELD_RESET))
     settings["schema"] = SCHEMA
     return settings
 

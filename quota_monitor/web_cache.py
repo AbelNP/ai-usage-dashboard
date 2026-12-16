@@ -130,6 +130,12 @@ def save(key: str, res: ProviderResult) -> str:
         "plan": (res.raw or {}).get("plan", ""),
         "provenance": (res.raw or {}).get("provenance", {}),
     }
+    # 排行要用的兩個欄位（不是頁面原文、沒有個人資料）：被轉到別家網站、還有幾次免費重設
+    raw = res.raw or {}
+    if raw.get("merged_into"):
+        entry["merged_into"] = str(raw["merged_into"])
+    if isinstance(raw.get("free_resets"), int) and not isinstance(raw.get("free_resets"), bool):
+        entry["free_resets"] = raw["free_resets"]
     tmp = None
     try:
         with _locked():
@@ -173,6 +179,10 @@ def cached_result(key: str, now: Optional[datetime] = None, why: str = "") -> Op
     prov = dict(entry.get("provenance") or {})
     prov["cached"] = True
     res.raw = {"plan": entry.get("plan", ""), "provenance": prov}
+    if isinstance(entry.get("merged_into"), str) and entry["merged_into"]:
+        res.raw["merged_into"] = entry["merged_into"]
+    if isinstance(entry.get("free_resets"), int) and not isinstance(entry.get("free_resets"), bool):
+        res.raw["free_resets"] = entry["free_resets"]
     res.notes.append((why + "以下是上次成功讀取的資料，數字可能已經變了，僅供參考。").strip())
     return res
 

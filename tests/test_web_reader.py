@@ -826,9 +826,6 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(f("cursor", "https://grok.com/dashboard/usage"), "grok")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class HiggsfieldPoolTests(unittest.TestCase):
     """「74% of maximum credit pool」是剩餘比例，不是已使用（之前被當成已使用 74%，總覽顯示只剩 26%）。"""
@@ -848,3 +845,7 @@ class HiggsfieldPoolTests(unittest.TestCase):
             self.assertEqual((r.remaining_text, r.tier), ("74%", "推薦"), text)
             web_reader.apply_credit_total(res, 1000)  # 換算成「已使用 / 總點數」後，點數池那列就重複了
             self.assertEqual([m.label for m in res.metrics if m.ratio is not None], ["點數（已使用）"])
+
+
+if __name__ == "__main__":
+    unittest.main()

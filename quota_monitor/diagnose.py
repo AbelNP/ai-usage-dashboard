@@ -44,6 +44,8 @@ def _has_usage(res: ProviderResult) -> bool:
 def diagnose(res: ProviderResult, key: str, rules: dict, mode: str = "extension") -> Optional[dict]:
     """讀取成功（有用量、沒有錯誤）或已判斷為免費方案就回傳 None；否則回傳 {kind, title, fix, detail}。"""
     raw = res.raw if isinstance(res.raw, dict) else {}
+    if raw.get("system_event"):
+        return None  # 按了停止、擴充功能沒裝／忙碌／配對錯誤：不是網站的問題，不診斷網站
     if raw.get("plan") == "free" and not res.errors:
         return None
     if _has_usage(res) and not res.errors:
@@ -106,6 +108,8 @@ def health(res: Optional[ProviderResult], is_web: bool, stale: bool = False) -> 
     if not is_web:
         return {"ok": "ok", "partial": "warn", "error": "bad", "empty": "idle", "disabled": "idle"}.get(res.status, "warn")
     prov = raw.get("provenance", {}) or {}
+    if raw.get("system_event") == "cancelled" and not prov.get("cached"):
+        return "idle"  # 按了停止、又沒有舊資料：等於沒讀
     if prov.get("cached"):
         return "warn"  # 這次讀不到，顯示的是舊資料
     if raw.get("diagnosis") or res.errors:

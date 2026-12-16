@@ -753,5 +753,48 @@ class ProgressAndCancelTests(unittest.TestCase):
             bridge.shutdown()
 
 
+class StopAndSystemEventTests(unittest.TestCase):
+    def test_cancel_while_waiting_for_ws_never_opens_trigger_tab(self):
+        """透過常駐連線送出工作、還在等擴充功能回應時按停止：不可以再開 Chrome 觸發分頁。"""
+        opened, done = [], []
+        bridge = ext_bridge.Bridge(opener=opened.append, ports=())
+        try:
+            bridge.listen()
+            with mock.patch.object(ext_bridge, "WS_HELLO_TIMEOUT", 0.4), \
+                    mock.patch.object(bridge, "connected", return_value=True), \
+                    mock.patch.object(bridge, "_send_job_ws", return_value=True):
+                bridge.start(SITES[:1], "chrome", lambda k, r: None, done.append)
+                time.sleep(0.05)
+                bridge.cancel("已停止讀取。")
+                time.sleep(0.8)
+            self.assertEqual(opened, [])
+            self.assertEqual(done, [""])
+        finally:
+            bridge.shutdown()
+
+    def test_unread_sites_are_marked_as_system_events(self):
+        """停止、擴充功能沒裝／忙碌：結果標上 system_event，診斷不會誤報「頁面沒有載入完成」。"""
+        from quota_monitor import diagnose, site_rules
+        from quota_monitor.providers.base import ProviderResult
+        got = {}
+        bridge = ext_bridge.Bridge(opener=lambda u: None, ports=())
+        try:
+            bridge.listen()
+            bridge.start(SITES[:1], "chrome", lambda k, r: got.__setitem__(k, r), lambda m: None)
+            bridge.cancel("已停止讀取。")
+        finally:
+            bridge.shutdown()
+        res = next(iter(got.values()))
+        self.assertEqual(res.raw.get("system_event"), "cancelled")
+        self.assertIsNone(diagnose.diagnose(res, SITES[0][0], site_rules.load()))
+        self.assertEqual(diagnose.health(res, True), "idle")
+        for err, kind in ((ext_bridge.EXT_BUSY, "ext_busy"), (ext_bridge.NO_EXTENSION, "no_extension"),
+                          (ext_bridge.PAIR_MISMATCH, "pair_error"), (ext_bridge.UNPAIRED, "pair_error"),
+                          ("擴充功能讀取逾時（網頁一直沒有載入完成）。", "")):
+            self.assertEqual(ext_bridge.system_event(err), kind)
+        busy = ProviderResult("Claude", errors=[ext_bridge.EXT_BUSY], raw={"system_event": "ext_busy"})
+        self.assertIsNone(diagnose.diagnose(busy, "claude", site_rules.load()))
+
+
 if __name__ == "__main__":
     unittest.main()

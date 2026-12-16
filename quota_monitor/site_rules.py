@@ -44,8 +44,8 @@ def _version_tuple(v: str) -> tuple:
     return tuple(int(x) for x in re.findall(r"\d+", str(v))[:3])
 
 
-# 擴充功能（JavaScript）不支援、或意思不同的 Python 正規表示式寫法：規則會同時給兩邊用，這些一律不收
-_PY_ONLY_REGEX = re.compile(r"\(\?P[<=]|\(\?#|\(\?[aiLmsux-]+[):]|\(\?>|\\[AZz]|[*+?}][+]")
+# 只有一邊認得、或兩邊意思不同的正規表示式寫法（擴充功能 lib/rules.js 的 RULE_NOT_SHARED 是同一份）：規則會同時給兩邊用，這些一律不收
+_PY_ONLY_REGEX = re.compile(r"\(\?P[<=]|\(\?#|\(\?[aiLmsux-]+[):]|\(\?>|\\[AZz]|[*+?}][+]|\(\?<(?![=!])")
 
 
 def _check_regex(where: str, pattern) -> None:

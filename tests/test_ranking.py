@@ -122,9 +122,6 @@ class StaleResetTests(unittest.TestCase):
         self.assertAlmostEqual(r.reset_hours, 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class HigherIsBetterTests(unittest.TestCase):
     def test_remaining_ratio_not_treated_as_used(self):
@@ -134,3 +131,21 @@ class HigherIsBetterTests(unittest.TestCase):
         r = ranking.rank_one("x", "X", res)
         self.assertEqual(r.remaining_text, "70%")  # 以用得比較多的「每週已使用 30%」為準
         self.assertEqual(r.basis, "每週")
+
+
+class BadDateTests(unittest.TestCase):
+    def test_impossible_dates_return_none(self):
+        """網頁上的日期時間不合理（或 2/29 跨到平年）：回傳 None，不讓卡片或 aiud recommend 出錯。"""
+        now = datetime(2028, 3, 2, 12, 0)
+        for text in ("2026-02-30 10:00 重設", "週一 25:00 重設", "12:99 重設", "2/29 10:00 重設"):
+            self.assertIsNone(ranking.hours_until(text, now), text)
+
+    def test_english_am_pm(self):
+        now = datetime(2026, 12, 10, 12, 0)
+        self.assertAlmostEqual(ranking.hours_until("Resets at 3:00 PM", now), 3.0)
+        self.assertAlmostEqual(ranking.hours_until("Resets at 12:30 am", now), 12.5)
+        self.assertAlmostEqual(ranking.hours_until("Resets at 9:15 a.m.", now), 21.25)
+
+
+if __name__ == "__main__":
+    unittest.main()
