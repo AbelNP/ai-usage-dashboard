@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ext_helper import TEST_PORTS, paired_extension_dir  # noqa: E402
 from quota_monitor import ext_bridge, web_reader  # noqa: E402
+from quota_monitor.providers.base import Metric  # noqa: E402
 from test_web_reader import Handler as SiteHandler  # noqa: E402
 
 
@@ -718,7 +719,8 @@ class ProgressAndCancelTests(unittest.TestCase):
         from quota_monitor.providers.base import ProviderResult
         p = pipeline.ReadProgress()
         p.start(["claude", "chatgpt", "grok", "gemini", "kimi"])
-        p.record("claude", ProviderResult("Claude"))
+        ok = ProviderResult("Claude", metrics=[Metric("每週（已使用）", "5%", 0.05)])
+        p.record("claude", ok)
         p.record("grok", ProviderResult("Grok", errors=["讀不到"]))
         p.record("grok", ProviderResult("Grok"))  # 同一個網站只算一次
         name = str.upper
@@ -729,9 +731,38 @@ class ProgressAndCancelTests(unittest.TestCase):
         self.assertIn("沒讀到：GROK", p.summary_text(name))
         p.add(["antigravity"])
         self.assertIn("antigravity", p.pending())
-        p.start(["claude"])
-        p.record("claude", ProviderResult("Claude"))
+        keys = ["claude", "chatgpt", "grok", "gemini", "kimi", "antigravity"]
+        p.start(keys)  # 全部重讀、都讀到：上次沒讀到的也一起清掉
+        for k in keys:
+            p.record(k, ok)
         self.assertEqual(p.summary_text(name), "")
+
+    def test_reread_covers_empty_and_carries_over_single_card_reads(self):
+        """空白結果、人機驗證／改版（有診斷）、只剩快取都算沒讀到；單張重讀不會把其他沒讀到的忘掉。"""
+        from quota_monitor import pipeline
+        from quota_monitor.providers.base import ProviderResult
+        ok = ProviderResult("A", metrics=[Metric("每週（已使用）", "5%", 0.05)])
+        cases = {
+            "empty": (ProviderResult("A"), True),
+            "diagnosed": (ProviderResult("A", raw={"diagnosis": {"kind": "bot"}}), True),
+            "cached": (ProviderResult("A", metrics=ok.metrics, raw={"provenance": {"cached": True}}), True),
+            "free": (ProviderResult("A", raw={"plan": "free"}), False),
+            "merged": (ProviderResult("A", metrics=[Metric("用量", "見「Grok」卡片")], raw={"merged_into": "grok"}), False),
+            "ok": (ok, False),
+        }
+        for name, (res, want) in cases.items():
+            self.assertEqual(pipeline.needs_reread(res), want, name)
+        p = pipeline.ReadProgress()
+        p.start(["a", "b", "c"])
+        p.record("a", ProviderResult("A", errors=["x"]))
+        p.record("b", ProviderResult("B", errors=["x"]))
+        p.record("c", ok)
+        p.start(["b"])  # 單張重讀 b，讀好了
+        p.record("b", ok)
+        self.assertEqual(p.all_failed(), ["a"])
+        p.start(["a"])
+        p.record("a", ok)
+        self.assertEqual(p.all_failed(), [])
 
     def test_cancel_keeps_server_and_reports_unread_sites(self):
         got, done = {}, []
@@ -794,6 +825,27 @@ class StopAndSystemEventTests(unittest.TestCase):
             self.assertEqual(ext_bridge.system_event(err), kind)
         busy = ProviderResult("Claude", errors=[ext_bridge.EXT_BUSY], raw={"system_event": "ext_busy"})
         self.assertIsNone(diagnose.diagnose(busy, "claude", site_rules.load()))
+
+
+class BadRequestTests(unittest.TestCase):
+    def test_bad_content_length_and_body_are_rejected(self):
+        import http.client
+        bridge = ext_bridge.Bridge(opener=lambda u: None, ports=())
+        try:
+            bridge.listen()
+            port = int(bridge.base.rsplit(":", 1)[1])
+            for length, body, want in (("abc", b"", 400), ("-1", b"", 400), (str(10 ** 9), b"", 413),
+                                       ("2", b"[]", 400)):
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                conn.putrequest("POST", "/aiqm/hello")
+                conn.putheader("Content-Length", length)
+                conn.endheaders()
+                if body:
+                    conn.send(body)
+                self.assertEqual(conn.getresponse().status, want, length)
+                conn.close()
+        finally:
+            bridge.shutdown()
 
 
 if __name__ == "__main__":

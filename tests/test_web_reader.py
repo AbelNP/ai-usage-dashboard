@@ -615,7 +615,7 @@ class ExtractTests(unittest.TestCase):
         ms = {m.label: m for m in res.metrics}
         self.assertEqual(ms["剩餘積分（合計）"].value, "1,247 點")
         self.assertEqual(ms["　└ 積分"].hint, "其中免費點數 1,000 點")
-        self.assertEqual((ms["　└ 每日刷新積分"].value, ms["　└ 每日刷新積分"].hint), ("剩 247 / 300 點", "每天 16:00 刷新為 300"))
+        self.assertEqual((ms["　└ 每日刷新積分"].value, ms["　└ 每日刷新積分"].hint), ("剩 247 / 300 點", "已用 53 點；每天 16:00 刷新為 300"))
         self.assertAlmostEqual(ms["　└ 每日刷新積分"].ratio, 53 / 300)
         self.assertFalse([n for n in res.notes if "沒有顯示" in n])
         # 首頁（沒打開用量與計費）：左下角「免費計畫／升級／1,247」

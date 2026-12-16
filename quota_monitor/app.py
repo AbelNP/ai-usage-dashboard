@@ -98,6 +98,7 @@ class ProviderCard(ttk.Frame):
         self.font = font
         self.result: ProviderResult | None = None
         self.disabled = False  # 顯示「已停用」中：重新啟用時要換回正常的樣子
+        self.loading = False  # 讀取中（燈號維持灰色）
         if name is None:
             name, color = BRAND[key]
         self.name = name
@@ -159,7 +160,10 @@ class ProviderCard(ttk.Frame):
 
     def set_loading(self) -> None:
         self.disabled = False
+        self.loading = True
         self.set_status("loading")
+        # 讀取中：燈號先變灰色（不是上次的結果）；讀完 show_result 會重新上色
+        self.lamp.itemconfigure(self._lamp_dot, fill=diagnose.HEALTH["idle"][0])
 
     def set_disabled(self) -> None:
         self.set_idle()  # 清掉上次的結果、燈號和說明，健康總覽才不會算到停用的卡片
@@ -175,6 +179,7 @@ class ProviderCard(ttk.Frame):
     def set_idle(self) -> None:
         """回到「還沒讀」的樣子（例如在設定裡重新啟用、又沒有上次的資料可顯示）。"""
         self.disabled = False
+        self.loading = False
         self.result = None
         self.status.configure(text="")
         self.set_health("idle")
@@ -189,6 +194,7 @@ class ProviderCard(ttk.Frame):
 
     def show_result(self, res: ProviderResult) -> None:
         self.disabled = False
+        self.loading = False
         self.result = res
         status = res.status
         if self.is_web and isinstance(res.raw, dict) and res.raw.get("plan") == "free":
@@ -247,6 +253,8 @@ class ProviderCard(ttk.Frame):
         if res is None:
             return
         self.set_health(diagnose.health(res, self.is_web, stale=self.is_web and web_cache.state(res)[0].startswith("Stale")))
+        if self.loading:  # 讀取中：燈號維持灰色
+            self.lamp.itemconfigure(self._lamp_dot, fill=diagnose.HEALTH["idle"][0])
         age = web_cache.age_text(res.fetched_at)
         when = res.fetched_at.strftime("%m-%d %H:%M")
         if not self.is_web:
@@ -308,15 +316,21 @@ class ProviderCard(ttk.Frame):
         return row + 1
 
     def _add_bar(self, row: int, m: Metric) -> int:
-        danger = (1 - m.ratio) if m.higher_is_better else m.ratio
-        style = ("Red" if danger >= 0.9 else "Amber" if danger >= 0.7 else "Green") + ".Horizontal.TProgressbar"
-        bar = ttk.Progressbar(self.body, style=style, maximum=1.0, value=max(0.0, min(1.0, m.ratio)))
+        # 進度條一律畫「已使用」：網站給的是剩餘比例（higher_is_better）就換算
+        used = (1 - m.ratio) if m.higher_is_better else m.ratio
+        style = ("Red" if used >= 0.9 else "Amber" if used >= 0.7 else "Green") + ".Horizontal.TProgressbar"
+        bar = ttk.Progressbar(self.body, style=style, maximum=1.0, value=max(0.0, min(1.0, used)))
         bar.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(0, 6))
         return row + 1
 
     def _add_metric(self, row: int, m: Metric) -> int:
         if m.slices:
             return self._add_donut(row, m)
+        if m.higher_is_better and m.ratio is not None:
+            # 網站寫的是「剩餘」（例如 Higgsfield 點數池 74%）：卡片和其他上限一樣顯示「已使用」，剩餘寫在下面
+            left = f"剩 {m.ratio * 100:.0f}%"
+            m = Metric(m.label.replace("（剩餘）", "（已使用）"), f"{(1 - m.ratio) * 100:.0f}%", 1 - m.ratio,
+                       hint=f"{left}；{m.hint}" if m.hint else left, deadline_hours=m.deadline_hours)
         # 數值較長時（例如「12/13 06:08 到期」），標籤換行讓出空間
         wrap = 175 if len(m.value) > 8 else 250
         ttk.Label(self.body, text=m.label, style="Card.TLabel", wraplength=wrap, justify="left").grid(
@@ -870,7 +884,8 @@ class App(tk.Tk):
         self.links_btn = ttk.Button(top, text="🌐 用量頁面", command=self._show_links_menu)
         self.links_btn.pack(side="right", padx=(0, 6))
         self.links_menu = self._build_links_menu()
-        ttk.Button(top, text="⟳ 更新 API 額度", command=self.refresh_all).pack(side="right", padx=6)
+        self.api_btn = ttk.Button(top, text="⟳ 更新 API 額度", command=self.refresh_all)
+        self.api_btn.pack(side="right", padx=6)
         self.refresh_var = tk.StringVar(value=self._refresh_label())
         cb = ttk.Combobox(top, textvariable=self.refresh_var, values=list(REFRESH_CHOICES),
                           state="readonly", width=8)
@@ -1126,6 +1141,8 @@ class App(tk.Tk):
         self.stop_btn.pack(side="left", padx=(6, 0))
         self.retry_btn = ttk.Button(bar, text="↻ 重讀失敗的", command=self.retry_failed, state="disabled")
         self.retry_btn.pack(side="left", padx=(6, 0))
+        Tooltip(self.retry_btn, lambda: ("只重讀這些沒讀到的網站：" + "、".join(self._site_name(k) for k in self._retry_keys()))
+                if self._retry_keys() else "全部都讀到了，沒有要重讀的網站。")
         ttk.Button(bar, text="🧩 安裝擴充功能", command=self.open_extension_setup).pack(side="left", padx=(6, 0))
         ttk.Button(bar, text="🏆 建議用哪家", command=self.open_ranking).pack(side="left", padx=(6, 0))
         ttk.Button(bar, text="☑ 選擇項目", command=self.open_site_picker).pack(side="left", padx=(6, 0))
@@ -1248,7 +1265,13 @@ class App(tk.Tk):
 
             def work():
                 ok, text = site_rules.check_update()
-                self.after(0, lambda: (msg.configure(text=("✔ " if ok else "") + text), refresh()))
+
+                def show():
+                    if not win.winfo_exists():  # 檢查完之前視窗已經關了
+                        return
+                    msg.configure(text=("✔ " if ok else "") + text)
+                    refresh()
+                self.after(0, show)
             threading.Thread(target=work, daemon=True).start()
 
         def restore():
@@ -1512,9 +1535,15 @@ class App(tk.Tk):
         can_stop = busy and bool(self.web_progress.pending()) and (
             self._web_mode() == "extension" or (self.agy_reading and not self.browser_running))
         self.stop_btn.configure(state="normal" if can_stop else "disabled")
-        self.retry_btn.configure(state="normal" if not busy and self.web_progress.failed else "disabled")
+        retry = self._retry_keys()
+        self.retry_btn.configure(state="normal" if not busy and retry else "disabled",
+                                 text=f"↻ 重讀失敗的 ({len(retry)})" if retry else "↻ 重讀失敗的")
+        if hasattr(self, "api_btn"):  # API 查詢中：「⟳ 更新 API 額度」也變灰色
+            self.api_btn.configure(state="disabled" if self.pending else "normal")
         # 讀取中：「▶ 全部讀取」和每張網頁卡片的 ⟳ 都變灰色，讀完（或按停止）才能再按
-        self.read_all_btn.configure(state="disabled" if busy else "normal")
+        prog = self.web_progress
+        label = (f"讀取中 ({len(prog.done)}/{len(prog.keys)})…" if busy and prog.pending() else "▶ 全部讀取")
+        self.read_all_btn.configure(state="disabled" if busy else "normal", text=label)
         for card in self.web_cards.values():
             card.set_refresh_enabled(not busy)
 
@@ -1533,23 +1562,30 @@ class App(tk.Tk):
         self._update_statusbar()
 
     def retry_failed(self) -> None:
-        keys = [k for k in self.web_progress.failed if k in self.web_cards]
+        keys = self._retry_keys()
         if keys:
             self.read_web(keys)
 
+    def _retry_keys(self) -> list[str]:
+        """沒讀到、而且還是啟用中的網站（設定裡剛停用的就不重讀）。"""
+        return [k for k in self.web_progress.all_failed() if k in self.web_cards and self._site_enabled(k)]
+
     def _update_statusbar(self) -> None:
         self._update_web_buttons()
-        if getattr(self, "web_busy", False) and not self.pending:
-            if self._web_mode() == "extension" and self.web_progress.keys:
-                self.statusbar.configure(text=self.web_progress.running_text(self._site_name)
-                                         + "（瀏覽器在背景分頁讀取，完成後自動關閉）")
+        api = ("API 查詢中：" + "、".join(BRAND[k][0] for k in self.pending) + "。") if self.pending else ""
+        if getattr(self, "web_busy", False):
+            # 網頁和 API 同時在讀：兩個都寫，網頁進度不會被 API 蓋掉
+            if self.web_progress.pending() and (self._web_mode() == "extension" or self.agy_reading):
+                text = self.web_progress.running_text(self._site_name) + "（瀏覽器在背景分頁讀取，完成後自動關閉）"
+            elif self.web_progress.pending() and self.browser_running:
+                text = self.web_progress.running_text(self._site_name) + "（專用瀏覽器讀取中）"
             elif self._web_mode() == "extension":
-                self.statusbar.configure(text="網頁讀取中…（瀏覽器會在背景分頁開啟各家用量頁面，完成後自動關閉）")
+                text = "網頁讀取中…（瀏覽器會在背景分頁開啟各家用量頁面，完成後自動關閉）"
             else:
-                self.statusbar.configure(text="網頁操作進行中…（登入視窗開著時，請登入後關閉瀏覽器視窗）")
+                text = "網頁操作進行中…（登入視窗開著時，請登入後關閉瀏覽器視窗）"
+            self.statusbar.configure(text=text + api)
         elif self.pending:
-            names = "、".join(BRAND[k][0] for k in self.pending)
-            self.statusbar.configure(text=f"查詢中：{names}")
+            self.statusbar.configure(text=api)
         else:
             mins = self.settings.get("refresh_minutes", 0)
             auto = f"API 額度每 {mins} 分鐘自動更新" if mins else "API 自動更新已關閉"
@@ -1645,9 +1681,7 @@ class App(tk.Tk):
         if self.overview.winfo_ismapped():
             self.overview.pack_configure(after=self.deadline_bar)
 
-    OVERVIEW_TIER_COLOR = {"推薦": "#1E8E3E", "快重設": "#1A73E8", "可以用": "#1E8E3E", "省著用": "#E37400",
-                           "暫停": "#D93025", "免費方案": "#5F6368", "點數制": "#5F6368", "待更新": "#E37400", "併入他家": "#9AA0A6",
-                           "未讀取": "#9AA0A6"}
+    OVERVIEW_TIER_COLOR = TIER_COLORS  # 總覽列和「建議用哪家」同一套顏色
 
     def _update_overview(self) -> None:
         """網頁額度最上面的總覽列（有讀到資料才顯示）。"""
@@ -1673,10 +1707,11 @@ class App(tk.Tk):
             dot.pack(side="left", padx=(0, 4))
             # 舊資料用黃色燈號表示就好，名稱不加「（舊資料）」，格子才放得下
             ttk.Label(top, text=r.name.replace("（舊資料）", ""), style="OverviewName.TLabel").pack(side="left")
-            ttk.Label(top, text=r.remaining_text if r.remaining is not None else
+            ttk.Label(top, text=f"剩 {r.remaining_text}" if r.remaining is not None else
                       ("讀不到" if r.tier == "未讀取" else r.tier),
                       style="OverviewValue.TLabel", foreground=color).pack(side="right")
-            bar = tk.Canvas(cell, height=5, bg="#E8EAED", highlightthickness=0)
+            bar = tk.Canvas(cell, height=5, bg="#E8EAED" if r.remaining is not None else "#FFFFFF",
+                            highlightthickness=0)  # 沒有百分比（點數制、免費方案…）：不畫空的灰條
             bar.pack(fill="x", pady=(2, 1))
             if r.remaining is not None:
                 fill = "#34A853" if r.remaining >= 0.3 else "#FBBC04" if r.remaining >= 0.1 else "#EA4335"

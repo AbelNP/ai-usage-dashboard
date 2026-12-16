@@ -56,11 +56,31 @@ def _path():
     return config.config_dir() / "web_cache.json"
 
 
+class CacheUnreadable(OSError):
+    """快取檔存在但暫時讀不到（被防毒軟體或另一個程式鎖住）：這時不可以當成「沒有快取」而覆寫掉。"""
+
+
+def _read_all() -> dict:
+    """讀整份快取。檔案不存在或內容壞掉＝空的；暫時讀不到（鎖住、權限）稍等重試，還是不行就丟 CacheUnreadable。"""
+    for i in range(10):
+        try:
+            data = json.loads(_path().read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except FileNotFoundError:
+            return {}
+        except ValueError:
+            return {}
+        except OSError as exc:  # Windows：另一個程式剛好在寫，或防毒軟體在掃
+            if i == 9:
+                raise CacheUnreadable(f"快取檔暫時讀不到：{exc}") from exc
+            time.sleep(0.05)
+    return {}
+
+
 def load_all() -> dict:
     try:
-        data = json.loads(_path().read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+        return _read_all()
+    except OSError:
         return {}
 
 
@@ -139,7 +159,7 @@ def save(key: str, res: ProviderResult) -> str:
     tmp = None
     try:
         with _locked():
-            data = load_all()
+            data = _read_all()  # 讀不到就不寫：不能拿空的字典蓋掉其他網站的快取
             data[key] = entry
             # 每個程式、每個執行緒用自己的暫存檔，不會互相蓋掉
             tmp = _path().with_name(f"web_cache.{os.getpid()}.{threading.get_ident()}.tmp")
@@ -157,18 +177,23 @@ def save(key: str, res: ProviderResult) -> str:
                 pass
 
 
+def _aware(dt: datetime) -> datetime:
+    """沒有時區的時間（舊快取、手動改過的檔案）當成本機時間，才能和有時區的時間相減。"""
+    return dt.astimezone() if dt.tzinfo is None else dt
+
+
 def cached_result(key: str, now: Optional[datetime] = None, why: str = "") -> Optional[ProviderResult]:
     """把上次成功讀取的資料做成一張「Stale」結果；沒有快取就回傳 None。"""
     entry = load_all().get(key)
     if not entry:
         return None
     try:
-        fetched = datetime.fromisoformat(entry["fetched_at"])
+        fetched = _aware(datetime.fromisoformat(entry["fetched_at"]))
         metrics = [Metric(**{k: v for k, v in m.items() if k in Metric.__dataclass_fields__})
                    for m in entry.get("metrics", [])]
     except (KeyError, TypeError, ValueError):
         return None
-    now = now or datetime.now().astimezone()
+    now = _aware(now or datetime.now())
     age_h = max(0.0, (now - fetched).total_seconds() / 3600)
     for m in metrics:
         if m.slices:
@@ -188,7 +213,7 @@ def cached_result(key: str, now: Optional[datetime] = None, why: str = "") -> Op
 
 
 def age_text(fetched: datetime, now: Optional[datetime] = None) -> str:
-    secs = max(0, int(((now or datetime.now().astimezone()) - fetched).total_seconds()))
+    secs = max(0, int((_aware(now or datetime.now()) - _aware(fetched)).total_seconds()))
     if secs < 60:
         return "剛剛"
     if secs < 3600:
@@ -202,7 +227,7 @@ def age_text(fetched: datetime, now: Optional[datetime] = None) -> str:
 def state(res: ProviderResult, now: Optional[datetime] = None) -> tuple[str, str]:
     """（狀態文字, 顏色）：Live＝剛讀到；Stale＝快取或太久沒更新。"""
     prov = (res.raw or {}).get("provenance", {}) if isinstance(res.raw, dict) else {}
-    age_min = ((now or datetime.now().astimezone()) - res.fetched_at).total_seconds() / 60
+    age_min = (_aware(now or datetime.now()) - _aware(res.fetched_at)).total_seconds() / 60
     if prov.get("cached"):
         return "Stale：舊資料，僅供參考", "#B06000"
     if age_min >= STALE_MINUTES:

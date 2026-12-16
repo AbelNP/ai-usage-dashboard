@@ -89,6 +89,17 @@ def finish_web_result(res: ProviderResult, key: str, settings: dict,
     return res
 
 
+def needs_reread(res: ProviderResult) -> bool:
+    """這次算不算「沒讀到」：有錯誤、有診斷（未登入、人機驗證、改版、空白頁）、或只能顯示上次的快取。
+    免費方案、併入他家、正常讀到的用量都不算。"""
+    raw = res.raw if isinstance(res.raw, dict) else {}
+    if res.errors or raw.get("diagnosis") or (raw.get("provenance") or {}).get("cached"):
+        return True
+    if raw.get("plan") == "free" or raw.get("merged_into"):
+        return False
+    return not any(m.label != "方案" for m in res.metrics)
+
+
 class ReadProgress:
     """一次「讀取」的進度（視窗版狀態列用）：讀完幾個、哪幾個失敗、還在讀哪幾個。"""
 
@@ -96,10 +107,17 @@ class ReadProgress:
         self.keys: list[str] = []
         self.done: list[str] = []
         self.failed: list[str] = []
+        self.carried: list[str] = []  # 之前沒讀到、這次沒有重讀的網站（單張重讀時不要把它們忘掉）
         self.stopped = False
 
     def start(self, keys: list[str]) -> None:
+        old = [k for k in self.carried + self.failed + self.pending() if k not in keys]
+        self.carried = list(dict.fromkeys(old))
         self.keys, self.done, self.failed, self.stopped = list(keys), [], [], False
+
+    def all_failed(self) -> list[str]:
+        """「↻ 重讀失敗的」要重讀的網站：這次沒讀到的，加上之前沒讀到、還沒重讀的。"""
+        return list(dict.fromkeys(self.carried + self.failed))
 
     def add(self, keys: list[str]) -> None:
         """讀取途中又加進來的網站（例如 agy 指令失敗，改用瀏覽器補讀 Antigravity）。"""
@@ -109,7 +127,7 @@ class ReadProgress:
         if key not in self.keys or key in self.done:
             return
         self.done.append(key)
-        if res.errors:
+        if needs_reread(res):
             self.failed.append(key)
 
     def pending(self) -> list[str]:
@@ -131,7 +149,7 @@ class ReadProgress:
         parts = []
         if self.stopped:
             parts.append(f"已停止讀取（讀完 {len(self.done) - len(self.failed)} 個）")
-        failed = [k for k in self.failed]
+        failed = self.all_failed()
         if failed:
             parts.append(f"沒讀到：{'、'.join(name(k) for k in failed)}，可按「↻ 重讀失敗的」")
         return "。".join(parts) + "。" if parts else ""

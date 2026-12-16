@@ -86,7 +86,8 @@ def parse_manus(text: str) -> list[Metric]:
             if cap >= left:
                 daily.value = f"剩 {left:,} / {cap:,} 點"
                 daily.ratio = (cap - left) / cap if cap else None
-                daily.hint = f"每天 {tm.group(0)} 刷新為 {cap:,}"
+                # 進度條一律是「已使用」：說明寫出已用多少，才不會和「剩 …」看起來相反
+                daily.hint = f"已用 {cap - left:,} 點；每天 {tm.group(0)} 刷新為 {cap:,}"
         daily.label = "　└ 每日刷新積分"
         out.insert(0, Metric("剩餘積分（合計）", f"{total:,} 點"))
     return out

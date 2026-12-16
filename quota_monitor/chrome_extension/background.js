@@ -136,8 +136,12 @@ function cancelJob(job, why) {
   job.tabs.clear();
 }
 
+// 取消後最多等多久讓還在跑的網站收尾（關分頁、放開前景、卸下 debugger），才接下一次讀取
+const CANCEL_DRAIN = 10000;
+
 async function runJob(job, triggerTabId) {
   job.tabs = new Set();
+  job.inflight = new Set();  // 還在跑的 readSite（取消後它們仍在背景收尾）
   job.cancelled = "";
   // 取消時：正在等的網站不用等它讀完（分頁已經關了），工作馬上結束
   const whenCancelled = new Promise((resolve) => { job.onCancel = resolve; });
@@ -164,7 +168,10 @@ async function runJob(job, triggerTabId) {
       const site = queue.shift();
       let res;
       try {
-        res = await Promise.race([withTimeout(readSite(site, rules, job), SITE_LIMIT, "讀取這個網站"),
+        const reading = readSite(site, rules, job);
+        job.inflight.add(reading);
+        reading.catch(() => {}).finally(() => job.inflight.delete(reading));
+        res = await Promise.race([withTimeout(reading, SITE_LIMIT, "讀取這個網站"),
                                   whenCancelled.then(() => ({ key: site.key, url: site.url, error: job.cancelled }))]);
       } catch (e) {
         res = { key: site.key, url: site.url, error: String((e && e.message) || e) };
@@ -184,6 +191,8 @@ async function runJob(job, triggerTabId) {
   }
   cancelJob(job, "完成");  // 關掉逾時後還沒關的分頁
   if (triggerTabId !== undefined) chrome.tabs.remove(triggerTabId).catch(() => {});
+  // 被取消的網站還在背景收尾：等它們放開前景、卸下 debugger，下一次讀取才不會被干擾
+  if (job.inflight.size) await Promise.race([Promise.allSettled([...job.inflight]), sleep(CANCEL_DRAIN)]);
 }
 
 // ---- 和程式的常駐連線（WebSocket）：按「讀取」時不用再開觸發分頁、不會把 Chrome 拉到前景 ----
@@ -290,10 +299,15 @@ async function readSite(site, rules, job) {
   }
   if (job && job.cancelled) return { key: site.key, url: site.url, error: job.cancelled };
   const tab = await chrome.tabs.create({ url: site.url, active: false });
+  if (job && job.cancelled) {  // 分頁開好之前就取消了：cancelJob 關不到它，這裡自己關
+    chrome.tabs.remove(tab.id).catch(() => {});
+    return { key: site.key, url: site.url, error: job.cancelled };
+  }
   if (job) job.tabs.add(tab.id);
   let fgRelease = null;
   try {
     await waitLoaded(tab.id, 45000);
+    if (job && job.cancelled) return { key: site.key, url: site.url, error: job.cancelled };
     const preLog = [];
     if (S.usage) {
       // 網站自己的用量 API（sites/<網站>.js 的 usage）：在網頁裡呼叫、沿用登入，
@@ -360,6 +374,7 @@ async function readSite(site, rules, job) {
       } catch (e) { loadLog.push("重新載入失敗：" + String((e && e.message) || e)); break; }
     } else if (step === "fg") {
       fgRelease = await acquireExclusive();
+      if (job && job.cancelled) break;  // 排隊等前景的時候被取消：不要再把分頁拉到前景
       loadLog.push("背景分頁只讀到外框（" + (page ? page.text.replace(/\s+/g, " ").slice(0, 60) : "沒有文字") + "）");
       try {
         const [prev] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
@@ -449,6 +464,7 @@ async function readSite(site, rules, job) {
       }
     }
     const doneRe = new RegExp(R.click_done || "\\d\\s*%", "i");
+    if (job && job.cancelled) return { key: site.key, url: site.url, error: job.cancelled };
     if (page && R.click_steps && !doneRe.test(page.text)) {
       let ok = true;
       const steps = R.click_steps;
@@ -518,6 +534,7 @@ async function readSite(site, rules, job) {
     if (page && hover) {
       const waitRe = new RegExp(hover.wait, "i");
       for (let i = 0; i < 3 && !extra; i++) {
+        if (job && job.cancelled) break;
         if (!(await hoverStep(tab.id, hover))) break;
         // 有些選單停留一下才出現，最多等 6 秒
         const until = Date.now() + 6000;

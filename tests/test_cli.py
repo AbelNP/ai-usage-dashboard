@@ -277,5 +277,24 @@ class SettingsMigrationTests(TempAppData):
         self.assertEqual(config.load_settings()["web"]["weekly_reset"], {})
 
 
+class SettingsFileTests(TempAppData):
+    def test_broken_settings_fall_back_to_defaults(self):
+        """設定檔被改壞（不是物件、該是物件的欄位是 null）：用預設值，程式照常啟動。"""
+        for broken in ([], {"web": None}, {"web": {"sites": None, "weekly_reset": []}}, {"schema": "x"}):
+            config.config_path().write_text(json.dumps(broken), encoding="utf-8")
+            s = config.load_settings()
+            self.assertIsInstance(s["web"], dict, broken)
+            self.assertIsInstance(s["web"]["sites"], dict, broken)
+            self.assertIsInstance(s["web"]["weekly_reset"], dict, broken)
+
+    def test_save_is_atomic(self):
+        s = config.load_settings()
+        s["refresh_minutes"] = 30
+        config.save_settings(s)
+        self.assertEqual(config.load_settings()["refresh_minutes"], 30)
+        leftovers = [p.name for p in config.config_dir().iterdir() if p.name.endswith(".tmp")]
+        self.assertEqual(leftovers, [])
+
+
 if __name__ == "__main__":
     unittest.main()

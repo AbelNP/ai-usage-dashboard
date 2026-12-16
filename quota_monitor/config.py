@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import time
 from pathlib import Path
 
 try:
@@ -74,8 +76,9 @@ def config_path() -> Path:
 def _merge(default: dict, loaded: dict) -> dict:
     out = json.loads(json.dumps(default))  # 深複製：之後修改設定不會改到 DEFAULT_SETTINGS
     for k, v in loaded.items():
-        if isinstance(v, dict) and isinstance(default.get(k), dict):
-            out[k] = _merge(default[k], v)
+        if isinstance(default.get(k), dict):
+            # 預設是一組設定、檔案裡卻不是（null、[]、文字）：用預設值，不讓後面的程式出錯
+            out[k] = _merge(default[k], v) if isinstance(v, dict) else out[k]
         else:
             out[k] = v
     return out
@@ -86,9 +89,11 @@ def load_settings() -> dict:
     if p.exists():
         try:
             raw = json.loads(p.read_text(encoding="utf-8"))
-            return _migrate(_merge(DEFAULT_SETTINGS, raw), raw.get("schema", 1))
-        except (OSError, ValueError):
-            pass
+            if isinstance(raw, dict):
+                schema = raw.get("schema", 1)
+                return _migrate(_merge(DEFAULT_SETTINGS, raw), schema if isinstance(schema, int) else 1)
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+            pass  # 設定檔壞掉：用預設值（不會覆寫，按「儲存」時才寫回）
     return json.loads(json.dumps(DEFAULT_SETTINGS))
 
 
@@ -138,7 +143,24 @@ def _migrate(settings: dict, schema: int) -> dict:
 
 
 def save_settings(settings: dict) -> None:
-    config_path().write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
+    """先寫到暫存檔再取代：寫到一半當機或斷電，原本的設定檔不會只剩一半。"""
+    path = config_path()
+    tmp = path.with_name(f"config.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
+        for i in range(10):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:  # Windows：另一個程式（aiud、防毒軟體）剛好在讀
+                if i == 9:
+                    raise
+                time.sleep(0.05)
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
 
 
 def get_secret(provider: str, field: str, include_env: bool = True) -> str:

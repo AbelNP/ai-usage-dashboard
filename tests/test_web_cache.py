@@ -127,5 +127,41 @@ class RankingFieldsCacheTests(unittest.TestCase):
             self.assertEqual((a.tier, a.advice), (b.tier, b.advice), key)
 
 
+class CacheSafetyTests(unittest.TestCase):
+    def setUp(self):
+        self.env = mock.patch.dict(os.environ, {"APPDATA": tempfile.mkdtemp()})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+
+    def _res(self, name):
+        res = ProviderResult(name, metrics=[Metric("每週（已使用）", "5%", 0.05)])
+        res.raw = {"provenance": {"source": "Chrome 用量頁面", "level": "high"}}
+        return res
+
+    def test_locked_cache_file_is_never_overwritten(self):
+        """快取檔暫時讀不到（被鎖住）：寫入要失敗並回報，不能用空的資料蓋掉其他網站的快取。"""
+        self.assertEqual(web_cache.save("claude", self._res("Claude")), "")
+        before = web_cache._path().read_text(encoding="utf-8")
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError("locked")), \
+                mock.patch.object(web_cache.time, "sleep"):
+            problem = web_cache.save("grok", self._res("Grok"))
+        self.assertIn("無法寫入快取", problem)
+        self.assertEqual(web_cache._path().read_text(encoding="utf-8"), before)
+        self.assertIsNotNone(web_cache.cached_result("claude"))
+
+    def test_naive_fetched_at_does_not_crash(self):
+        import json
+        web_cache.save("claude", self._res("Claude"))
+        data = json.loads(web_cache._path().read_text(encoding="utf-8"))
+        data["claude"]["fetched_at"] = "2026-12-10T08:00:00"  # 沒有時區（舊版或手動改過）
+        web_cache._path().write_text(json.dumps(data), encoding="utf-8")
+        res = web_cache.cached_result("claude")
+        self.assertIsNotNone(res)
+        self.assertTrue(web_cache.age_text(res.fetched_at))
+        self.assertTrue(web_cache.state(res)[0])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -671,12 +671,19 @@ setTimeout(function () {{
 
     def do_POST(self):
         u = urlparse(self.path)
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self._send(400, "bad length")
+        if length < 0:  # 負數會讓 read() 一直等到連線關掉
+            return self._send(400, "bad length")
         if length > MAX_BODY:
             return self._send(413, "too large")
         try:
             data = json.loads(self.rfile.read(length) or b"{}")
         except ValueError:
+            return self._send(400, "bad json")
+        if not isinstance(data, dict):
             return self._send(400, "bad json")
         job = self.bridge._job(str(data.get("token", "")))
         if not job:
