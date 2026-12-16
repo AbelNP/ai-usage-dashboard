@@ -119,6 +119,8 @@ class ProviderCard(ttk.Frame):
             b = ttk.Button(head, text=icon, width=2, style="Icon.TButton", command=cmd)
             b.pack(side="right", padx=(2, 0))
             Tooltip(b, tip)
+            if icon == "⟳":
+                self.refresh_btn = b
         Tooltip(self.lamp, lambda: "健康：" + diagnose.HEALTH[self.health][1]
                 + "（綠＝正常、黃＝舊資料或可靠度低、紅＝讀不到、灰＝還沒讀）")
         ttk.Label(head, text=name, style="CardTitle.TLabel").pack(side="left")
@@ -164,6 +166,10 @@ class ProviderCard(ttk.Frame):
         self.set_status("disabled")
         self._clear()
         ttk.Label(self.body, text="此服務已在設定中停用。", style="Note.TLabel").grid(sticky="w")
+
+    def set_refresh_enabled(self, enabled: bool) -> None:
+        """讀取中：⟳ 變灰色不能按（讀完才能再讀）。"""
+        self.refresh_btn.configure(state="normal" if enabled else "disabled")
 
     def set_idle(self) -> None:
         """回到「還沒讀」的樣子（例如在設定裡重新啟用、又沒有上次的資料可顯示）。"""
@@ -1064,7 +1070,8 @@ class App(tk.Tk):
         tab = ttk.Frame(self.notebook, style="Bg.TFrame")
         bar = ttk.Frame(tab, padding=(10, 8), style="Bg.TFrame")
         bar.pack(fill="x")
-        ttk.Button(bar, text="▶ 全部讀取", command=lambda: self.read_web(None)).pack(side="left")
+        self.read_all_btn = ttk.Button(bar, text="▶ 全部讀取", command=lambda: self.read_web(None))
+        self.read_all_btn.pack(side="left")
         self.stop_btn = ttk.Button(bar, text="⏹ 停止", command=self.stop_web, state="disabled")
         self.stop_btn.pack(side="left", padx=(6, 0))
         self.retry_btn = ttk.Button(bar, text="↻ 重讀失敗的", command=self.retry_failed, state="disabled")
@@ -1450,6 +1457,10 @@ class App(tk.Tk):
         can_stop = busy and self._web_mode() == "extension" and bool(self.web_progress.keys)
         self.stop_btn.configure(state="normal" if can_stop else "disabled")
         self.retry_btn.configure(state="normal" if not busy and self.web_progress.failed else "disabled")
+        # 讀取中：「▶ 全部讀取」和每張網頁卡片的 ⟳ 都變灰色，讀完（或按停止）才能再按
+        self.read_all_btn.configure(state="disabled" if busy else "normal")
+        for card in self.web_cards.values():
+            card.set_refresh_enabled(not busy)
 
     def stop_web(self) -> None:
         """「⏹ 停止」：讀完的卡片照常顯示，還沒讀完的改顯示上次的資料，可以馬上再按「讀取」。"""
