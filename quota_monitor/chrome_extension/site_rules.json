@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "version": 8,
+  "version": 9,
   "updated": "2026-12-18",
   "about": "AI Usage Dashboard 網站規則：讀取時要等哪些字、要點哪些選單、怎麼判斷未登入或被人機驗證擋住。只有文字比對規則（正規表示式），不含程式碼。網站改版時可以只更新這個檔案（程式內「🛠 網站規則」→「檢查更新」），不用改程式。",
   "login_url": "/(login|signin|sign-in|sign_in|auth)\\b|accounts\\.google\\.com|i/flow/login",
@@ -45,7 +45,7 @@
     "copilot": {},
     "perplexity": {},
     "qwen": {
-      "tab": { "text": "^(影片積分|影片积分|video credits?)$", "wait": "積分紀錄|积分记录|訂閱\\s*\\d|订阅\\s*\\d|credit history" }
+      "tab": { "text": "^(影片積分|影片积分|video credits?)(\\s|$)", "wait": "\\d\\s*(積分|积分|credits?)|積分[紀記]錄|积分记录|credit history" }
     },
     "kimi": {},
     "manus": {

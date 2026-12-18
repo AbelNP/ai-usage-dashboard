@@ -237,7 +237,7 @@ QWEN_PAGE = ("<html><body><h2>用量</h2><button>升級</button>"
              "<div role='tablist'><div role='tab' onclick=\"show('a')\">Agent 用量</div>"
              "<div role='tab' onclick=\"show('v')\">影片積分</div></div><div id='c'></div><script>"
              "const C={a:'<p>方案額度</p><p>每週額度</p><p>7 天 0 小時後重置</p><p>剩餘</p><p>100%</p>',"
-             "v:'<p>40 積分</p><p>訂閱 0 | 獎勵 40</p><h3>積分紀錄</h3>'};"
+             "v:'<div><div>40</div><div>積分</div></div><div><span>訂閱 0</span><div>|</div><span>獎勵 40</span></div><h3>積分記錄</h3>'};"
              "function show(k){setTimeout(()=>{document.getElementById('c').innerHTML=C[k]},300)}"
              "document.getElementById('c').innerHTML=C.a</script></body></html>")
 
@@ -820,7 +820,10 @@ class CleanupTests(unittest.TestCase):
         m = parse_video_credits("影片积分\n1,200 积分\n订阅 1000 | 奖励 200")
         self.assertEqual(m.value, "1,200 點")
         self.assertIn("訂閱 1000、獎勵 200", m.hint)
-        self.assertIsNone(parse_video_credits("Agent 用量\n剩餘 100%"))
+        m = parse_video_credits("影片積分\n40\n積分\n訂閱\n0\n|\n獎勵\n40\n積分紀錄")  # 數字和單位分成不同行
+        self.assertEqual(m.value, "40 點")
+        self.assertIn("訂閱 0、獎勵 40", m.hint)
+        self.assertIsNone(parse_video_credits("Agent 用量\n影片積分\n剩餘 100%\n積分紀錄"))
         self.assertIsNone(parse_video_credits(""))
 
         res = web_reader.result_from_text("Qwen", "u", "https://chat.qwen.ai/settings/usage-billing",

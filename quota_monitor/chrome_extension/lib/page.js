@@ -317,7 +317,7 @@ function clickInPage(labelSrc, textSrc, iconSrc, dry, neverSrc) {
       if (!best) {
         // 找不到：列出畫面上方實際有哪些按鈕（或選單項目），方便對照真實網頁修正
         const seen = [];
-        const pool = labelRe ? deepAll("button, [role='button'], a, [aria-label]") : deepAll("[role='menuitem'], [role='option'], li, button");
+        const pool = labelRe ? deepAll("button, [role='button'], a, [aria-label]") : deepAll("[role='menuitem'], [role='option'], [role='tab'], li, button");
         for (const el of pool) {
           const r = visible(el);
           if (!r || (labelRe && r.top > 250)) continue;

@@ -706,7 +706,8 @@ class RealExtensionTests(unittest.TestCase):
         res = c.results["qwen"]
         log = res.raw.get("click_log", "")
         self.assertIn("影片積分", log, (log, res.raw.get("page_text", "")[:300]))
-        self.assertIn("40 積分", res.raw.get("extra_text", ""), log)
+        self.assertIn("積分記錄", res.raw.get("extra_text", ""), log)
+        self.assertIn("分頁內容讀到了", log)
         res = pipeline.finish_web_result(res, "qwen", {"web": {"sites": {}}}, save_cache=False)
         got = {m.label: m.value for m in res.metrics}
         self.assertEqual(got.get("影片積分"), "40 點", got)
