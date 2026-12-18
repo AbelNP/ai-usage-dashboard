@@ -13,7 +13,7 @@ importScripts(
   "lib/common.js", "lib/rules.js", "lib/page.js", "lib/readers.js", "sites/_registry.js",
   "sites/claude.js", "sites/chatgpt.js", "sites/grok.js", "sites/gemini.js", "sites/antigravity.js",
   "sites/notebook.js", "sites/flow.js", "sites/higgsfield.js", "sites/copilot.js", "sites/perplexity.js",
-  "sites/qwen.js", "sites/kimi.js", "sites/manus.js", "sites/cursor.js", "sites/github_copilot.js",
+  "sites/qwen.js", "sites/kimi.js", "sites/manus.js", "sites/github_copilot.js",
   "sites/muse.js", "sites/muse_code.js", "sites/jimeng.js", "sites/kling.js",
   "sites/dreamina.js", "sites/hailuo.js",
 );
@@ -546,6 +546,25 @@ async function readSite(site, rules, job) {
           } catch (e) { break; }
         }
       }
+    }
+    // 主畫面讀完後，再點一個分頁補讀（例如 Qwen「用量」頁的「影片積分」分頁）：只點分頁，不點其他按鈕
+    const extraTab = R.tab;
+    if (page && extraTab && !(job && job.cancelled)) {
+      try {
+        const hit = await clickStep(tab.id, { text: extraTab.text });
+        if (hit.ok) {
+          clickLog.push("點「" + hit.desc.slice(0, 20) + "」分頁補讀");
+          const waitRe = new RegExp(extraTab.wait, "i");
+          const until = Date.now() + 8000;
+          while (Date.now() < until && !(job && job.cancelled)) {
+            await sleep(800);
+            const again = await grab(tab.id);
+            if (again && waitRe.test(again.text)) { extra += (extra ? "\n" : "") + again.text; break; }
+          }
+        } else {
+          clickLog.push("找不到要補讀的分頁：" + String(hit.desc || "").slice(0, 60));
+        }
+      } catch (e) { clickLog.push("補讀分頁失敗：" + String((e && e.message) || e).slice(0, 60)); }
     }
     if (!page) {
       // 通常是被導向到擴充功能不能讀的網域（例如登入頁）

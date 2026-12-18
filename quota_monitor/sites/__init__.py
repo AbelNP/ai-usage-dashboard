@@ -34,17 +34,17 @@ class SiteAdapter:
 
 # 主畫面卡片的預設順序
 ORDER = ("claude", "chatgpt", "grok", "gemini", "antigravity", "notebook", "flow",
-         "higgsfield", "copilot", "perplexity", "qwen", "kimi", "manus", "cursor", "github_copilot",
+         "higgsfield", "copilot", "perplexity", "qwen", "kimi", "manus", "github_copilot",
          "muse", "muse_code", "jimeng", "dreamina", "kling", "hailuo")
 
 
 # 用一般的 import（不要用 importlib 依名稱載入）：PyInstaller 打包時才找得到這些檔案。
 # 放在最後面：各網站檔案會用到上面的 SiteAdapter、PLAN_SUFFIX。
-from . import (antigravity, chatgpt, claude, copilot, cursor, dreamina, flow, gemini, github_copilot,  # noqa: E402
+from . import (antigravity, chatgpt, claude, copilot, dreamina, flow, gemini, github_copilot,  # noqa: E402
                grok, hailuo, higgsfield, jimeng, kimi, kling, manus, muse, muse_code, notebook, perplexity, qwen)
 
 _MODULES = {m.ADAPTER.key: m for m in (claude, chatgpt, grok, gemini, antigravity, notebook, flow,
-                                         higgsfield, copilot, perplexity, qwen, kimi, manus, cursor,
+                                         higgsfield, copilot, perplexity, qwen, kimi, manus,
                                          github_copilot, muse, muse_code, jimeng, kling,
                                          dreamina, hailuo)}
 assert set(_MODULES) == set(ORDER), "sites/ 的檔案和 ORDER 對不起來"
@@ -54,7 +54,7 @@ CATEGORIES = (
     ("對話助理", ("claude", "chatgpt", "grok", "gemini", "copilot", "qwen", "kimi")),
     ("搜尋與研究", ("perplexity", "notebook")),
     ("AI 代理", ("manus", "muse")),
-    ("程式開發", ("cursor", "github_copilot", "antigravity", "muse_code")),
+    ("程式開發", ("github_copilot", "antigravity", "muse_code")),
     ("影片／圖片創作", ("flow", "higgsfield", "jimeng", "dreamina", "kling", "hailuo")),
 )
 _in_categories = [k for _name, keys in CATEGORIES for k in keys]

@@ -123,6 +123,16 @@ class StaleResetTests(unittest.TestCase):
 
 
 
+class SubRowTests(unittest.TestCase):
+    def test_plan_total_not_sub_rows_or_overage(self):
+        """有總額度時看總額度：不看「　└」細項，也不看超額用量。"""
+        res = ProviderResult("X", metrics=[Metric("方案", "Pro"), Metric("方案額度（已使用）", "60%", 0.6),
+                                           Metric("　└ Auto 模型（已使用）", "40%", 0.4),
+                                           Metric("　└ 指定模型（已使用）", "80%", 0.8),
+                                           Metric("超額用量（已使用）", "US$2.50 / US$10", 0.25)])
+        self.assertAlmostEqual(ranking.rank_one("x", "X", res).remaining, 0.4)
+
+
 class HigherIsBetterTests(unittest.TestCase):
     def test_remaining_ratio_not_treated_as_used(self):
         from quota_monitor.providers.base import Metric, ProviderResult

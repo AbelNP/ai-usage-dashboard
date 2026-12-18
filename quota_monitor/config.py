@@ -23,7 +23,7 @@ except ImportError:  # pragma: no cover
 SERVICE = "AIQuotaMonitor"
 SECRET_FIELDS = ("api_key", "admin_key")
 
-SCHEMA = 10  # 10：Grok／Higgsfield 重設時間不再有預設值（舊使用者保留原本的）；9：Claude 用量改在設定視窗（/new#settings/usage）； 8：Manus 改開「用量與計費」； 7：Google Flow 每日＋每月點數、Higgsfield 每月重設；6：Higgsfield 每月點數改為 1000；2：API 只保留 DeepSeek、改用 Chrome；3：預設用擴充功能；4、5：ChatGPT 改讀用量頁
+SCHEMA = 11  # 11：拿掉 Cursor（用量頁轉到 Grok，沒有自己的額度）；10：Grok／Higgsfield 重設時間不再有預設值（舊使用者保留原本的）；9：Claude 用量改在設定視窗（/new#settings/usage）； 8：Manus 改開「用量與計費」； 7：Google Flow 每日＋每月點數、Higgsfield 每月重設；6：Higgsfield 每月點數改為 1000；2：API 只保留 DeepSeek、改用 Chrome；3：預設用擴充功能；4、5：ChatGPT 改讀用量頁
 
 DEFAULT_SETTINGS = {
     "schema": SCHEMA,
@@ -138,6 +138,8 @@ def _migrate(settings: dict, schema: int) -> dict:
         web = settings["web"]
         web.setdefault("weekly_reset", {}).setdefault("grok", dict(_OLD_GROK_RESET))
         web.setdefault("monthly_reset", {}).setdefault("higgsfield", dict(_OLD_HIGGSFIELD_RESET))
+    if schema < 11:
+        settings["web"]["sites"].pop("cursor", None)  # Cursor 已從網站清單拿掉
     settings["schema"] = SCHEMA
     return settings
 

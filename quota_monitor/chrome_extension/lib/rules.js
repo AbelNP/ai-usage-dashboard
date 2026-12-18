@@ -63,6 +63,12 @@ function rulesProblem(r) {
       if (typeof h !== "object" || Array.isArray(h)) return "sites." + key + ".hover 必須是物件";
       for (const k of ["label", "wait"]) { const p = re("sites." + key + ".hover." + k, h[k]); if (p) return p; }
     }
+    if (has(s, "tab")) {
+      // 讀完主畫面後再點一個分頁補讀（例如 Qwen 的「影片積分」）：text＝分頁上的字，wait＝點開後要等到的字
+      const t = s.tab;
+      if (typeof t !== "object" || Array.isArray(t)) return "sites." + key + ".tab 必須是物件";
+      for (const k of ["text", "wait"]) { const p = re("sites." + key + ".tab." + k, t[k]); if (p) return p; }
+    }
   }
   return "";
 }

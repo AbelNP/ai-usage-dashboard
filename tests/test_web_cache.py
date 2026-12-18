@@ -114,11 +114,11 @@ class RankingFieldsCacheTests(unittest.TestCase):
     def test_merged_into_and_free_resets_survive_cache(self):
         """被轉到別家、免費重設次數：重開程式或 aiud recommend 用快取時，排行要和剛讀到時一樣。"""
         from quota_monitor import ranking
-        merged = ProviderResult("Cursor", metrics=[Metric("用量", "見「Grok」卡片")])
+        merged = ProviderResult("Kimi", metrics=[Metric("用量", "見「Grok」卡片")])
         merged.raw = {"merged_into": "grok", "provenance": {"source": "Chrome 用量頁面", "level": "medium"}}
         resets = ProviderResult("ChatGPT", metrics=[Metric("5 小時（剩餘）", "5%", 0.95)])
         resets.raw = {"free_resets": 2, "provenance": {"source": "Chrome → 網站用量 API", "level": "high"}}
-        for key, res in (("cursor", merged), ("chatgpt", resets)):
+        for key, res in (("kimi", merged), ("chatgpt", resets)):
             self.assertEqual(web_cache.save(key, res), "")
             back = web_cache.cached_result(key)
             for f in ("merged_into", "free_resets"):

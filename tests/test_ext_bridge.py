@@ -673,6 +673,45 @@ class RealExtensionTests(unittest.TestCase):
         self.assertIn("51%", [m.value for m in res.metrics], res.metrics)
         self.assertEqual(len(CLAUDE_LOADS), 2)
 
+    def test_qwen_video_tab(self):
+        """Qwen：讀完 Agent 用量後點「影片積分」分頁補讀；「剩餘」「100%」分兩行也算剩 100%。"""
+        from playwright.sync_api import sync_playwright
+
+        from quota_monitor import pipeline
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), SiteHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        sites = [("qwen", "Qwen", f"http://127.0.0.1:{srv.server_port}/qwen-usage")]
+        ext = paired_extension_dir()
+        c = Collector()
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                tempfile.mkdtemp(), executable_path=os.environ["TEST_CHROMIUM_PATH"], headless=False,
+                args=[f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
+            try:
+                keep = ctx.pages[0] if ctx.pages else ctx.new_page()
+                if not ctx.service_workers:
+                    ctx.wait_for_event("serviceworker", timeout=15_000)
+                bridge = ext_bridge.Bridge(opener=lambda u: ctx.new_page().goto(u), ports=())
+                bridge.start(sites, "chrome", c.on_result, c.on_done)
+                for _ in range(120):
+                    if c.done.is_set():
+                        break
+                    keep.wait_for_timeout(500)
+                bridge.shutdown()
+            finally:
+                ctx.close()
+                srv.shutdown()
+        self.assertTrue(c.done.is_set(), "擴充功能沒有完成")
+        res = c.results["qwen"]
+        log = res.raw.get("click_log", "")
+        self.assertIn("影片積分", log, (log, res.raw.get("page_text", "")[:300]))
+        self.assertIn("40 積分", res.raw.get("extra_text", ""), log)
+        res = pipeline.finish_web_result(res, "qwen", {"web": {"sites": {}}}, save_cache=False)
+        got = {m.label: m.value for m in res.metrics}
+        self.assertEqual(got.get("影片積分"), "40 點", got)
+        self.assertEqual(got.get("每週額度（已使用）"), "0%", got)
+
     def test_chatgpt_reset_api(self):
         """ChatGPT：在網頁裡呼叫 wham/rate-limit-reset-credits 讀免費重設（畫面只畫出一張也讀得到兩張）。"""
         from playwright.sync_api import sync_playwright

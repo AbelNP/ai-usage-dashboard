@@ -22,7 +22,7 @@
 | `aiud api [服務…]` | 查 API 餘額（服務代號：`deepseek`、`typesafe`、`poe`） | 幾秒 |
 | `aiud recommend` | 建議現在先用哪家（用快取） | 立即 |
 | `aiud recommend --live` | 先重新讀取再建議 | 1～4 分鐘 |
-| `aiud sites` | 列出網站代號（`claude`、`chatgpt`、`cursor`、`muse_code`…） | 立即 |
+| `aiud sites` | 列出網站代號（`claude`、`chatgpt`、`github_copilot`、`muse_code`…） | 立即 |
 | `aiud --version` | 顯示版本 | 立即 |
 
 沒指定網站時，用「☑ 選擇項目」勾選的網站。

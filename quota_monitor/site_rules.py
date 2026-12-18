@@ -104,6 +104,13 @@ def validate(data) -> dict:
                 raise ValueError(f"sites.{key}.hover 必須是物件")
             for k in ("label", "wait"):
                 _check_regex(f"sites.{key}.hover.{k}", hover.get(k))
+        tab = s.get("tab")
+        if tab is not None:
+            # 讀完主畫面後再點一個分頁補讀（例如 Qwen 的「影片積分」）
+            if not isinstance(tab, dict):
+                raise ValueError(f"sites.{key}.tab 必須是物件")
+            for k in ("text", "wait"):
+                _check_regex(f"sites.{key}.tab.{k}", tab.get(k))
     return data
 
 

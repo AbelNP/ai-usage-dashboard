@@ -42,6 +42,11 @@ def _variants(base: dict) -> list[tuple[str, dict]]:
         ("version 是負數", edit(lambda d: d.update(version=-1))),
         ("hover 少了 wait", edit(lambda d: claude(d).update(hover={"label": "x"}))),
         ("hover 正確", edit(lambda d: claude(d).update(hover={"label": "x", "wait": "y"}))),
+        ("tab 正確", edit(lambda d: claude(d).update(tab={"text": "^影片積分$", "wait": "積分"}))),
+        ("tab 少了 wait", edit(lambda d: claude(d).update(tab={"text": "x"}))),
+        ("tab 不是物件", edit(lambda d: claude(d).update(tab="x"))),
+        ("tab 壞掉的正規表示式", edit(lambda d: claude(d).update(tab={"text": "(", "wait": "y"}))),
+        ("tab: null", edit(lambda d: claude(d).update(tab=None))),
         ("sites 是陣列", edit(lambda d: d.update(sites=[]))),
     ]
 

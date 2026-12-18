@@ -277,7 +277,7 @@ function clickInPage(labelSrc, textSrc, iconSrc, dry, neverSrc) {
           if (score > bestScore) { bestScore = score; best = el; }
         }
         // 點它所在的選單項目（沒有的話就點它本身）
-        if (best) best = best.closest("[role='menuitem'], [role='menuitemradio'], [role='option'], button, a, li, [role='button']") || best;
+        if (best) best = best.closest("[role='menuitem'], [role='menuitemradio'], [role='option'], [role='tab'], button, a, li, [role='button']") || best;
       }
       // 外殼元件（例如 Google 的 <extendable-button>）真正會回應點擊的按鈕藏在它的 Shadow DOM 裡：
       // 往裡面找最內層的按鈕來點，只點一次（點兩次選單會開了又關）

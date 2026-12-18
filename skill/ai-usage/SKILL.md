@@ -1,6 +1,6 @@
 ---
 name: ai-usage
-description: 查使用者各家 AI 訂閱（Claude、ChatGPT、Gemini、Grok、Cursor、GitHub Copilot、Muse…）和 API（DeepSeek、TypeSafe、Poe）還剩多少額度、什麼時候重設，並建議現在先用哪家。使用者問「額度還剩多少」「哪個 AI 還能用」「這個工作該用哪家」「Claude 什麼時候重設」時使用。需要使用者 Windows 電腦上的 AI Usage Dashboard 指令列版 aiud.exe。
+description: 查使用者各家 AI 訂閱（Claude、ChatGPT、Gemini、Grok、GitHub Copilot、Muse…）和 API（DeepSeek、TypeSafe、Poe）還剩多少額度、什麼時候重設，並建議現在先用哪家。使用者問「額度還剩多少」「哪個 AI 還能用」「這個工作該用哪家」「Claude 什麼時候重設」時使用。需要使用者 Windows 電腦上的 AI Usage Dashboard 指令列版 aiud.exe。
 ---
 
 # AI 額度查詢（AI Usage Dashboard CLI）

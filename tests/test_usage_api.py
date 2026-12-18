@@ -1,4 +1,4 @@
-"""網站用量 API（Claude、ChatGPT、Cursor、Muse、Muse Code、即夢、Dreamina、可靈）、Poe 點數 API、GitHub Copilot 用量頁的測試。
+"""網站用量 API（Claude、ChatGPT、Muse、Muse Code、即夢、Dreamina、可靈）、Poe 點數 API、GitHub Copilot 用量頁的測試。
 
   • 用量 API 區塊（【用量 API】…）的解析：不需要瀏覽器。
   • Poe：用本機假伺服器模擬 api.poe.com。
@@ -328,7 +328,7 @@ class PoeTests(unittest.TestCase):
         self.assertEqual(poe_provider.fetch({}, {}).status, "empty")
 
 
-# ---- 真的 Chromium＋擴充功能：本機假網站提供 Claude／ChatGPT／Cursor 的用量 API ----
+# ---- 真的 Chromium＋擴充功能：本機假網站提供 Claude／ChatGPT 等網站的用量 API ----
 ORG = "11111111-2222-3333-4444-555555555555"
 CLAUDE_USAGE = {
     "five_hour": {"utilization": 37, "resets_at": "2026-12-13T06:08:00.000000+00:00"},
@@ -345,13 +345,6 @@ WHAM_USAGE = {
     "rate_limit": {"primary_window": {"used_percent": 42, "limit_window_seconds": 18000, "reset_at": 1797138480},
                    "secondary_window": {"used_percent": 18, "limit_window_seconds": 604800, "reset_after_seconds": 3600}},
     "credits": {"has_credits": True, "unlimited": False, "balance": 25.5},
-}
-CURSOR_SUMMARY = {
-    "billingCycleStart": "2026-12-01T00:00:00.000Z", "billingCycleEnd": "2027-01-01T00:00:00.000Z",
-    "membershipType": "pro",
-    "individualUsage": {"plan": {"enabled": True, "used": 1200, "limit": 2000, "totalPercentUsed": 60,
-                                 "autoPercentUsed": 40, "apiPercentUsed": 80},
-                        "onDemand": {"enabled": True, "used": 250, "limit": 1000}},
 }
 MUSE_ACTION = "40" + "ab12" * 10
 MUSE_CHUNK = ('(0,r.createServerReference)("%s",r.callServer,void 0,r.findSourceMapURL,"fetchSubscriptionAction");'
@@ -405,7 +398,7 @@ class UsageApiHandler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/claude-page":
             return self._send(200, CLAUDE_PAGE, "text/html")
-        if u.path in ("/chatgpt-page", "/cursor-page", "/muse_code-page", "/jimeng-page", "/kling-page"):
+        if u.path in ("/chatgpt-page", "/muse_code-page", "/jimeng-page", "/kling-page"):
             return self._send(200, PAGE.format(t=u.path.strip("/")), "text/html")
         if u.path == "/jm-dreamina-page":
             return self._send(200, DREAMINA_PAGE, "text/html")
@@ -426,7 +419,6 @@ class UsageApiHandler(BaseHTTPRequestHandler):
             "/backend-api/wham/rate-limit-reset-credits": {"available_count": 1, "credits": [
                 {"status": "available", "title": "完整重置（每週 + 5 小時）", "description": "免費",
                  "expires_at": "2026-12-20T04:00:00Z", "is_supported_by_plan": True}]} if bearer else None,
-            "/api/usage-summary": CURSOR_SUMMARY,
             "/api/account/point": {"status": 200, "result": 1, "data": {"total": 6650, "uid": "12345678"}},
             "/api/portal/teams": {"teams": [{"team_id": 987654, "team_name": "Alex's Team"}]},
             "/api/portal/teams/987654/subscription-quota": muse_code_quota(),
@@ -469,7 +461,6 @@ class RealUsageApiTests(unittest.TestCase):
         base = f"http://127.0.0.1:{srv.server_port}"
         sites = [("claude", "Claude 訂閱", base + "/claude-page"),
                  ("chatgpt", "ChatGPT", base + "/chatgpt-page"),
-                 ("cursor", "Cursor", base + "/cursor-page"),
                  ("muse", "Muse", base + "/muse-page"),
                  ("muse_code", "Muse Code", base + "/muse_code-page"),
                  ("jimeng", "即夢", base + "/jimeng-page"),
@@ -526,19 +517,13 @@ class RealUsageApiTests(unittest.TestCase):
         self.assertIn(("🔄 免費重設", "可用 1 次"), chatgpt)
         self.assertTrue(results["chatgpt"].metrics[2].hint.endswith("重設"))  # reset_after_seconds 也換算成時間
 
-        cursor = [(m.label, m.value) for m in results["cursor"].metrics]
-        self.assertEqual(cursor, [("方案", "Cursor Pro"), ("方案額度（已使用）", "60%"),
-                                  ("　└ Auto 模型（已使用）", "40%"), ("　└ 指定模型（已使用）", "80%"),
-                                  ("超額用量（已使用）", "US$2.50 / US$10")])
-        from quota_monitor import ranking
-        r = ranking.rank_one("cursor", "Cursor", results["cursor"])
-        self.assertAlmostEqual(r.remaining, 0.4)  # 看方案總額度，不看細項或超額用量
-
         muse = [(m.label, m.value) for m in results["muse"].metrics]
         self.assertEqual(muse[:5], [("方案", "Muse Power"), ("每週額度（已使用）", "3%"), ("本週剩餘", "2.8B tokens"),
                                     ("額外 tokens", "1.2M tokens"), ("方案續訂", muse[4][1])])
         self.assertRegex(muse[4][1], r"^\d{1,2}/\d{1,2}$")
         self.assertTrue(results["muse"].metrics[1].hint.endswith("重設"))
+
+        from quota_monitor import ranking
 
         mc = [(m.label, m.value) for m in results["muse_code"].metrics]
         self.assertEqual(mc[:3], [("方案", "Muse Code Power Usage"), ("5 小時（已使用）", "25%"), ("每週（已使用）", "12%")])

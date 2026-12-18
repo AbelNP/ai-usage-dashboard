@@ -212,6 +212,8 @@ class Handler(BaseHTTPRequestHandler):
             body, status, extra = ("<html><body><h1>Kimi 訂閱</h1><p>總使用量 12%</p>"
                                    "<button onclick=\"document.body.insertAdjacentHTML('beforeend','<p>CLICKED</p>')\">升級</button>"
                                    "</body></html>"), 200, {}
+        elif self.path == "/qwen-usage":
+            body, status, extra = QWEN_PAGE, 200, {}
         elif self.path == "/slow":
             body, status, extra = HTML_SLOW, 200, {}
         elif self.path == "/flow":
@@ -228,6 +230,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
+
+
+# Qwen：用量頁有「Agent 用量」「影片積分」兩個分頁，點了才換內容；旁邊有「升級」不能點
+QWEN_PAGE = ("<html><body><h2>用量</h2><button>升級</button>"
+             "<div role='tablist'><div role='tab' onclick=\"show('a')\">Agent 用量</div>"
+             "<div role='tab' onclick=\"show('v')\">影片積分</div></div><div id='c'></div><script>"
+             "const C={a:'<p>方案額度</p><p>每週額度</p><p>7 天 0 小時後重置</p><p>剩餘</p><p>100%</p>',"
+             "v:'<p>40 積分</p><p>訂閱 0 | 獎勵 40</p><h3>積分紀錄</h3>'};"
+             "function show(k){setTimeout(()=>{document.getElementById('c').innerHTML=C[k]},300)}"
+             "document.getElementById('c').innerHTML=C.a</script></body></html>")
 
 
 # Manus：首頁有每秒跳動的倒數計時（畫面永遠不會完全不動）
@@ -799,6 +811,31 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual([(m.label, m.value, m.hint) for m in ms],
                          [("目前用量（已使用）", "2%", "重設時間：下午12:32")])
 
+    def test_qwen_video_credits(self):
+        from quota_monitor.sites.qwen import parse_video_credits
+
+        m = parse_video_credits("Agent 用量\n影片積分\n40 積分\n訂閱 0 | 獎勵 40\n積分紀錄")
+        self.assertEqual((m.label, m.value), ("影片積分", "40 點"))
+        self.assertIn("訂閱 0、獎勵 40", m.hint)
+        m = parse_video_credits("影片积分\n1,200 积分\n订阅 1000 | 奖励 200")
+        self.assertEqual(m.value, "1,200 點")
+        self.assertIn("訂閱 1000、獎勵 200", m.hint)
+        self.assertIsNone(parse_video_credits("Agent 用量\n剩餘 100%"))
+        self.assertIsNone(parse_video_credits(""))
+
+        res = web_reader.result_from_text("Qwen", "u", "https://chat.qwen.ai/settings/usage-billing",
+                                          "Agent 用量\n每週額度\n剩餘 100%")
+        res.raw["extra_text"] = "影片積分\n40 積分\n訂閱 0 | 獎勵 40"
+        web_reader.apply_page_extras(res, "qwen")
+        web_reader.apply_page_extras(res, "qwen")  # 不會重複加
+        self.assertEqual([x.label for x in res.metrics].count("影片積分"), 1)
+
+    def test_remaining_word_on_its_own_line(self):
+        """Qwen：「剩餘」和「100%」分成兩行、或寫簡體「剩余」：都是剩餘，不能當成已使用 100%。"""
+        for tail, used in (("剩餘\n100%", "0%"), ("剩余 100%", "0%"), ("剩余\n35%", "65%"), ("剩餘 100%", "0%")):
+            ms = web_reader.extract_metrics("每週額度\n7 天 0 小時後重置\n" + tail)
+            self.assertEqual([(m.label, m.value) for m in ms], [("每週額度（已使用）", used)], tail)
+
     def test_free_reset_cards_not_attached(self):
         ms = web_reader.extract_metrics("每週上限\n已使用 5%\n完整重置（每週 + 5 小時）")
         self.assertEqual(ms[0].hint, "")
@@ -806,24 +843,24 @@ class CleanupTests(unittest.TestCase):
     def test_redirect_to_other_site(self):
         from quota_monitor import pipeline, ranking
         text = "Weekly included usage\n18%\nused\nResets Dec 17, 2026 (UTC)"
-        res = web_reader.result_from_text("Cursor", "https://cursor.com/dashboard?tab=usage",
-                                          "https://grok.com/dashboard/usage?product=cursor", text)
+        res = web_reader.result_from_text("Kimi", "https://kimi.ai/settings/subscription",
+                                          "https://grok.com/dashboard/usage?product=kimi", text)
         settings = {"web": {"sites": {}, "mode": "extension"}}
-        out = pipeline.finish_web_result(res, "cursor", settings, save_cache=False)
+        out = pipeline.finish_web_result(res, "kimi", settings, save_cache=False)
         self.assertEqual(out.raw.get("merged_into"), "grok")
         self.assertEqual([(m.label, m.value) for m in out.metrics], [("用量", "見「Grok 訂閱」卡片")])
-        r = ranking.rank_one("cursor", "Cursor", out)
+        r = ranking.rank_one("kimi", "Kimi", out)
         self.assertEqual(r.tier, "併入他家")
         self.assertIsNone(r.remaining)
         self.assertIn("Grok", r.advice)
 
     def test_no_redirect_for_own_or_login_host(self):
         f = web_reader.redirected_to_site
-        self.assertIsNone(f("cursor", "https://cursor.com/dashboard"))
-        self.assertIsNone(f("cursor", "https://www.cursor.com/dashboard"))
-        self.assertIsNone(f("cursor", "https://authenticator.cursor.sh/"))
+        self.assertIsNone(f("kimi", "https://kimi.ai/settings/subscription"))
+        self.assertIsNone(f("kimi", "https://kimi.com/"))
+        self.assertIsNone(f("github_copilot", "https://github.com/login"))
         self.assertIsNone(f("gemini", "https://accounts.google.com/signin"))
-        self.assertEqual(f("cursor", "https://grok.com/dashboard/usage"), "grok")
+        self.assertEqual(f("kimi", "https://grok.com/dashboard/usage"), "grok")
 
 
 

@@ -52,9 +52,6 @@ QUICK_LINKS = [
     ("Manus", "#2B2B2B", [
         ("用量與計費（設定 → 用量與計費）", "https://manus.im/app#settings/usage"),
     ], "Manus 的積分在「設定 → 用量與計費」：總積分、免費點數，以及每日刷新積分（免費版每天 16:00 刷新為 300）。"),
-    ("Cursor", "#3C3C3C", [
-        ("用量（Dashboard → Usage）", "https://cursor.com/dashboard?tab=usage"),
-    ], "Cursor 每個計費週期的方案額度（Auto／指定模型）和超額用量，在 Dashboard 的 Usage 分頁。"),
     ("GitHub Copilot", "#8957E5", [
         ("Copilot 設定（Usage：本期 AI Credits）", "https://github.com/settings/copilot"),
         ("AI usage（帳單 → 各模型用量）", "https://github.com/settings/billing"),

@@ -20,7 +20,7 @@ Windows 桌面程式（Python＋tkinter）：在一個視窗裡看各家 AI 訂�
 ## 功能
 
 - **📊 網頁額度**：透過你平常的 Chrome（沿用已登入的帳號），讀取各家訂閱／免費版的用量頁面：
-  Claude、ChatGPT、Grok、Gemini、Antigravity、Gemini Notebook、Google Flow、Higgsfield、Copilot、Perplexity、Qwen、Kimi、Manus、Cursor、GitHub Copilot、Muse（muse.ai）、Muse Code（dev.meta.ai）、即夢（jimeng.jianying.com）、Dreamina（dreamina.capcut.com）、可靈（kling.ai）、海螺（hailuoai.video）。
+  Claude、ChatGPT、Grok、Gemini、Antigravity、Gemini Notebook、Google Flow、Higgsfield、Copilot、Perplexity、Qwen、Kimi、Manus、GitHub Copilot、Muse（muse.ai）、Muse Code（dev.meta.ai）、即夢（jimeng.jianying.com）、Dreamina（dreamina.capcut.com）、可靈（kling.ai）、海螺（hailuoai.video）。
   - 5 小時／每天／每週上限的進度條，附重設時間和倒數。
   - 偵測訂閱方案名稱（例如 Claude Pro、ChatGPT Plus、Google AI Pro）；偵測不到時可在設定手動填寫。
   - 點數制的服務：把「剩餘點數」換算成「已使用／總量」（例如 Google Flow 每天 50＋每月 1,000 點、Higgsfield 每月點數與重設日）。
@@ -57,7 +57,7 @@ Chrome 136 起，[不允許外部程式控制平常使用的 Chrome 設定檔](h
 
 擴充功能只讀取 manifest.json 列出的各家網站，只和本機的程式通訊，每次讀取使用新的隨機通行碼。
 Gemini Notebook 的用量和 Google Flow 的點數會在已登入的分頁裡直接呼叫網頁自己的 API 讀取，不用點選單（token 每次即時讀取、不會儲存；讀不到才改回點選單）。
-Claude、ChatGPT、Cursor 的用量直接在已登入的分頁裡呼叫網站自己的用量 API（`/api/organizations/{組織}/usage`、`backend-api/wham/usage`、`/api/usage-summary`），不用等畫面、不用點選單；只回傳數字、重設時間和方案名稱，不回傳帳號名稱、email 或 token。API 讀不到（沒登入、網站改版）才改讀畫面。
+Claude、ChatGPT 的用量直接在已登入的分頁裡呼叫網站自己的用量 API（`/api/organizations/{組織}/usage`、`backend-api/wham/usage`），不用等畫面、不用點選單；只回傳數字、重設時間和方案名稱，不回傳帳號名稱、email 或 token。API 讀不到（沒登入、網站改版）才改讀畫面。
 Muse（muse.ai）沒有用量 API：擴充功能在已登入的設定頁裡，從網頁自己的程式找出設定視窗用的 Next.js server action（`fetchSubscriptionAction`）並呼叫它，讀出每週已使用 %、重設時間、剩餘 tokens 和加購 tokens。muse.ai 每次改版 action ID 都會換，找不到時改讀畫面。
 Muse Code 讀取 `dev.meta.ai` 自己的 API（`/api/portal/teams/{id}/subscription-quota`）：5 小時和每週額度，不回傳團隊名稱和 ID。
 即夢、可靈（影片生成，點數制）讀取網站自己的積分 API（`/commerce/v1/benefits/user_credit`、`/api/account/point`）。這兩個 API 是開源社群整理的，不是官方文件；讀不到時改讀畫面。
@@ -91,7 +91,7 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 **會讀取什麼**
 
 - 你勾選的各家用量頁面上看得到的文字（例如 `claude.ai/new#settings/usage`）。
-- 部分網站改讀網頁自己會呼叫的用量資料：Claude、ChatGPT、Cursor、Muse Code、即夢、可靈（網站的用量或積分 API）、Muse（設定視窗的 server action）、Gemini Notebook、Google Flow（網頁的 RPC）、ChatGPT 免費重設（`wham/rate-limit-reset-credits`）、Antigravity（記下網頁收到的 `GetUserQuotaSummary` 回應）。
+- 部分網站改讀網頁自己會呼叫的用量資料：Claude、ChatGPT、Muse Code、即夢、可靈（網站的用量或積分 API）、Muse（設定視窗的 server action）、Gemini Notebook、Google Flow（網頁的 RPC）、ChatGPT 免費重設（`wham/rate-limit-reset-credits`）、Antigravity（記下網頁收到的 `GetUserQuotaSummary` 回應）。
 
 **不會讀取什麼**
 
@@ -128,7 +128,7 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 
 - Claude `claude.ai`・ChatGPT `chatgpt.com`・Grok `grok.com`・Perplexity `www.perplexity.ai`
 - Gemini `gemini.google.com`・Gemini Notebook `notebook.google.com`・Google Flow `flow.google.com`、`labs.google`・Antigravity `antigravity.google.com`
-- Copilot `account.microsoft.com`・GitHub Copilot `github.com`・Cursor `cursor.com`、`www.cursor.com`
+- Copilot `account.microsoft.com`・GitHub Copilot `github.com`
 - 通義千問 `chat.qwen.ai`・Kimi `kimi.ai`、`www.kimi.ai`、`kimi.com`、`www.kimi.com`・Manus `manus.im`
 - Muse `muse.ai`・Muse Code `dev.meta.ai`・Higgsfield `higgsfield.ai`
 - 即夢 `jimeng.jianying.com`・Dreamina `dreamina.capcut.com`、`commerce-api-sg.capcut.com`、`commerce.us.capcut.com`
@@ -249,7 +249,7 @@ python run_app.py
 
 [MIT](LICENSE)
 
-Claude、ChatGPT（`wham/usage`）、Cursor、Poe、Muse、Muse Code 的用量 API 網址和回應欄位，參考自 [CodexBar](https://github.com/steipete/CodexBar)（MIT 授權，© Peter Steinberger）。即夢、Dreamina、可靈的積分 API 參考自開源專案 jimeng2api、jimeng-free-api-all、klingCreator、dreamina-api（MIT 授權）。本專案的程式是另外撰寫的，沒有使用 CodexBar 讀取 cookie、token 的做法。
+Claude、ChatGPT（`wham/usage`）、Poe、Muse、Muse Code 的用量 API 網址和回應欄位，參考自 [CodexBar](https://github.com/steipete/CodexBar)（MIT 授權，© Peter Steinberger）。即夢、Dreamina、可靈的積分 API 參考自開源專案 jimeng2api、jimeng-free-api-all、klingCreator、dreamina-api（MIT 授權）。本專案的程式是另外撰寫的，沒有使用 CodexBar 讀取 cookie、token 的做法。
 
-本專案與 Anthropic、OpenAI、xAI、Google、Microsoft、Perplexity、阿里巴巴、Moonshot AI、Higgsfield、DeepSeek、TypeSafe、Anysphere（Cursor）、GitHub、Poe、Meta、字節跳動、快手、MiniMax 無關，各商標屬於其所有人。
+本專案與 Anthropic、OpenAI、xAI、Google、Microsoft、Perplexity、阿里巴巴、Moonshot AI、Higgsfield、DeepSeek、TypeSafe、GitHub、Poe、Meta、字節跳動、快手、MiniMax 無關，各商標屬於其所有人。
 

@@ -3,7 +3,7 @@
 GENERAL = """\
 本程式有兩個分頁：
 
-【📊 網頁額度】Claude、ChatGPT、Grok、Gemini、Google Flow、Antigravity、Gemini Notebook、Copilot、Perplexity、Qwen、Kimi、Manus、Higgsfield、Cursor、GitHub Copilot、Muse、Muse Code、即夢、Dreamina、可靈、海螺的訂閱／免費版額度
+【📊 網頁額度】Claude、ChatGPT、Grok、Gemini、Google Flow、Antigravity、Gemini Notebook、Copilot、Perplexity、Qwen、Kimi、Manus、Higgsfield、GitHub Copilot、Muse、Muse Code、即夢、Dreamina、可靈、海螺的訂閱／免費版額度
   透過你平常的 Chrome（沿用你已經登入的帳號）打開各家用量頁面，讀出百分比、剩餘量、重置時間。
   第一次使用前，要在 Chrome 安裝本程式附的小擴充功能（只需一次，詳見「網頁額度」分頁的說明）。
 
@@ -56,7 +56,7 @@ Chrome 136 起，為了安全，不允許外部程式直接控制你平常使用
     「由我們為您負擔的使用量」裡的 Claude Duet 額度（已使用 US$9.88 / US$500、每週重設）也會列出；
     設定頁最上面的「照目前的速度，您的額度…就會用完」提醒，會以 ⚠ 顯示在卡片下方。
     Claude 新增、本程式還不認得的限制會顯示成「其他限制」，按「⋯ 詳細」可看到它的代號。
-  • Claude、ChatGPT、Cursor、Muse、Muse Code 先直接呼叫網站自己的用量 API（在網頁裡、沿用登入），
+  • Claude、ChatGPT、Muse、Muse Code 先直接呼叫網站自己的用量 API（在網頁裡、沿用登入），
     不用等畫面、不用點選單，卡片來源會寫「Chrome → 網站用量 API」、可靠度高。API 讀不到才改讀畫面，
     卡片的「自動處理紀錄」會寫「… API 讀取失敗（原因），改讀畫面」。
     API 網址和欄位參考開源專案 CodexBar（MIT 授權）；token 只在網頁裡即時使用，不會存下來或送出。
@@ -147,6 +147,7 @@ Antigravity：
 Qwen：
   讀取 chat.qwen.ai「設定 → 用量 → Agent 用量」的每週額度（Qwen Code、Agent 模式、Coder、深入研究共用，
   不含一般對話）。網頁寫「剩餘」，卡片換算成已使用；免費帳號會顯示「免費方案」。
+  讀完會再點「影片積分」分頁，把剩下的影片積分（含訂閱／獎勵各多少）加在卡片最後一列。
 
 Kimi：
   讀取 kimi.ai「設定 → 我的訂閱」的方案（Free 顯示「免費方案」；付費方案如 Moderato、Allegretto）、
@@ -161,12 +162,6 @@ Gemini Notebook：
   Google 的設定按鈕不理會程式模擬的點擊，這時會改用 Chrome 偵錯介面送出「真正的滑鼠點擊」：
   那幾秒 Chrome 上方會出現「已開始對這個瀏覽器進行偵錯」提示列，點完會自動消失（不要按「取消」）。
   卡片的「自動處理紀錄」會寫「用 RPC 直接讀到用量」或「RPC 讀取失敗…改用點選」，可看出用了哪個方法。
-
-Cursor：
-  呼叫 cursor.com 自己的用量 API（/api/usage-summary）：本期方案額度已使用多少（總計、Auto 模型、指定模型）、
-  超額用量、計費週期結束（重設）時間；舊的「按次數」方案顯示本月進階模型要求次數。方案顯示 Cursor Pro／Pro+／Ultra，
-  免費帳號顯示「免費方案（Hobby）」。API 讀不到時改讀 cursor.com/dashboard 的 Usage 分頁。
-  如果 Cursor 的用量頁被轉到 grok.com（用量算在 Grok 帳號裡），卡片顯示「見『Grok 訂閱』卡片」，不重複顯示。
 
 GitHub Copilot：
   讀取 github.com/settings/copilot（Copilot 設定）的 Usage 區塊：本期已用多少 AI Credits

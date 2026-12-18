@@ -34,12 +34,12 @@ HOME_URLS = {k: a.home for k, a in ADAPTERS.items()}
 KEYWORDS = (
     "usage", "used", "remaining", "left", "reset", "limit", "credit", "quota", "weekly", "session",
     "messages", "queries", "searches", "allowance",
-    "用量", "使用", "剩餘", "剩下", "重置", "重設", "額度", "點數", "上限", "每週", "次數", "可用",
+    "用量", "使用", "剩餘", "剩余", "剩下", "重置", "重設", "額度", "點數", "上限", "每週", "次數", "可用",
 )
-REMAINING_WORDS = ("remaining", "left", "available", "剩餘", "剩下", "可用")
+REMAINING_WORDS = ("remaining", "left", "available", "剩餘", "剩余", "剩下", "可用")
 # 剩餘百分比一律換算成「已使用」，讓每張卡片的意思一致
 USED_WORD = {"remaining": "used", "left": "used", "available": "used",
-             "剩餘": "已使用", "剩下": "已使用", "可用": "已使用"}
+             "剩餘": "已使用", "剩余": "已使用", "剩下": "已使用", "可用": "已使用"}
 REMAINING_WORD_RE = re.compile("|".join(REMAINING_WORDS), re.IGNORECASE)
 LOGIN_URL_HINTS = ("login", "signin", "sign-in", "sign_in", "/auth", "oauth",
                    "accounts.google.", "login.live.com", "login.microsoftonline")
@@ -48,7 +48,7 @@ PERCENT_RE = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
 # 「1,250 credits」「Credits: 1,250」「點數 1,250」這類數量
 CREDIT_WORDS = r"(?:credits?|點數|积分|積分)"
 # 只有「740 left」「剩餘 740」這種一行，標籤要往上找（例如「Credits」）
-LEFT_RE = re.compile(r"^(?:(\d[\d,]*(?:\.\d+)?)\s*(?:left|remaining)|(?:剩餘|剩下)\s*(\d[\d,]*(?:\.\d+)?))$",
+LEFT_RE = re.compile(r"^(?:(\d[\d,]*(?:\.\d+)?)\s*(?:left|remaining)|(?:剩餘|剩余|剩下)\s*(\d[\d,]*(?:\.\d+)?))$",
                      re.IGNORECASE)
 CREDIT_RE = re.compile(rf"(\d[\d,]*(?:\.\d+)?)\s*{CREDIT_WORDS}|{CREDIT_WORDS}\s*[:：]?\s*(\d[\d,]*(?:\.\d+)?)",
                        re.IGNORECASE)
@@ -84,7 +84,7 @@ RESET_WORDS = ("reset", "重設", "重置", "後恢復")
 
 
 GENERIC_LABELS = {"used", "left", "remaining", "available", "usage", "已使用", "使用", "已用",
-                  "剩餘", "剩下", "可用", "用量"}
+                  "剩餘", "剩余", "剩下", "可用", "用量"}
 
 
 def _is_generic(label: str) -> bool:
@@ -258,6 +258,10 @@ def extract_metrics(text: str) -> list[Metric]:
             label = PERCENT_RE.sub("", line).strip(" :：-–—·|()（）<>＜＞≤≥~約")
             if not label and i + 1 < len(lines) and _is_generic(lines[i + 1]):
                 label = lines[i + 1]
+            elif not label and i > 0 and _is_generic(lines[i - 1]):
+                # 「剩餘」和「100%」在網頁上是兩個元素、分成兩行（Qwen）：上一行就是說明，
+                # 不然 100% 會被當成「已使用」
+                label = lines[i - 1]
             # 標籤太籠統（例如「45% used」只剩「used」）或沒有標籤，往上找最近的小標題組合起來；
             # 「Grok Bot 42%」這種本身就是名稱的，不加小標題
             if len(label) < 2 or _is_generic(label):
@@ -524,7 +528,7 @@ def parse_api_block(text: str) -> Optional[list[Metric]]:
             unit = f[3] if len(f) > 3 else ""
             value = (_fmt_num(v) if v is not None else f[2]) + (f" {unit}" if unit else "")
             out.append(Metric(name, value))
-    # 和上一列同一個重設時間（例如 Cursor 整個計費週期一起重設）：只寫在第一列，版面才不會重複
+    # 和上一列同一個重設時間（例如整個計費週期一起重設）：只寫在第一列，版面才不會重複
     last = ""
     for m in out:
         if m.hint and m.hint == last:
@@ -612,7 +616,7 @@ def _host(url: str) -> str:
 
 
 def redirected_to_site(key: str, final_url: str) -> Optional[str]:
-    """用量頁被轉到「另一個」有卡片的網站（例如 cursor.com 轉到 grok.com）：回傳那個網站的代號，否則 None。
+    """用量頁被轉到「另一個」有卡片的網站（例如 A 網站的用量頁轉到 grok.com）：回傳那個網站的代號，否則 None。
 
     只比對其他網站自己的網域；轉到登入頁（accounts.google.com 等）或同一家的其他網址都不算。
     """
@@ -630,7 +634,7 @@ def redirected_to_site(key: str, final_url: str) -> Optional[str]:
 
 
 def apply_redirect(res: ProviderResult, key: str) -> None:
-    """用量頁被轉到另一家：畫面上的數字是那一家的，不能當成這張卡片的用量（例如 Cursor 的用量算在 Grok 帳號裡）。"""
+    """用量頁被轉到另一家：畫面上的數字是那一家的，不能當成這張卡片的用量（例如用量算在 Grok 帳號裡）。"""
     if res.errors or API_BLOCK_BEGIN in str(res.raw.get("page_text", "")):
         return  # 網站自己的用量 API 讀到的數字是對的
     other = redirected_to_site(key, str(res.raw.get("final_url", "")))
@@ -646,11 +650,20 @@ def apply_redirect(res: ProviderResult, key: str) -> None:
 
 
 def apply_page_extras(res: ProviderResult, key: str) -> None:
-    """用量 API 沒有、設定頁上才有的資料（Claude）：Duet 的金額與重設時間、「照目前的速度…」提醒、完整重設。
+    """用量 API 沒有、設定頁上才有的資料（Claude）；Qwen 的「影片積分」分頁。
+
+    Claude：Duet 的金額與重設時間、「照目前的速度…」提醒、完整重設。
 
     擴充功能用 API 讀到之後，另外把設定頁的文字放在 extra_text；沒有就什麼都不做（只顯示 API 的資料）。
     """
     extra = res.raw.get("extra_text", "")
+    if key == "qwen" and extra and not (res.errors and not res.metrics):
+        # Qwen「影片積分」分頁：Agent 用量之外另一種額度，補在卡片最後面
+        from .sites.qwen import parse_video_credits  # 避免循環匯入
+        video = parse_video_credits(extra)
+        if video is not None:
+            res.metrics = [m for m in res.metrics if m.label != video.label] + [video]
+        return
     if key != "claude" or not extra or (res.errors and not res.metrics):
         return
     if api_block_lines(res.raw.get("page_text", "")) is None:
