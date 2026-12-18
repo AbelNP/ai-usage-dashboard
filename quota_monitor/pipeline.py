@@ -74,8 +74,9 @@ def finish_web_result(res: ProviderResult, key: str, settings: dict,
             problem = web_cache.save(key, res)
             if problem:
                 res.notes.append(problem + "（這次的數字照常顯示，但下次讀不到時沒有備用資料）")
-    elif res.errors or not res.metrics:
-        reason = (res.errors or res.notes or ["讀不到用量"])[0]
+    elif needs_reread(res):
+        # 讀取失敗、空白、或只有手動填的方案沒有用量：有上次的資料就顯示上次的（標示為舊資料）
+        reason = (res.errors or [n for n in res.notes if "上次" not in n] or ["讀不到用量"])[0]
         why = "" if res.raw.get("system_event") == "cancelled" else f"這次讀取失敗（{reason[:60]}）。"
         stale: Optional[ProviderResult] = web_cache.cached_result(key, why=why)
         if stale is not None:
@@ -90,14 +91,15 @@ def finish_web_result(res: ProviderResult, key: str, settings: dict,
 
 
 def needs_reread(res: ProviderResult) -> bool:
-    """這次算不算「沒讀到」：有錯誤、有診斷（未登入、人機驗證、改版、空白頁）、或只能顯示上次的快取。
-    免費方案、併入他家、正常讀到的用量都不算。"""
+    """這次算不算「沒讀到」：有錯誤、有診斷（未登入、人機驗證、改版、空白頁）、只能顯示上次的快取、
+    或只有方案名稱和依設定推算的重設時間（沒有真的讀到用量）。免費方案、併入他家、正常讀到的用量都不算。
+    視窗版的「↻ 重讀失敗的」和 aiud 的 failed／結束碼都用這一個規則。"""
     raw = res.raw if isinstance(res.raw, dict) else {}
     if res.errors or raw.get("diagnosis") or (raw.get("provenance") or {}).get("cached"):
         return True
     if raw.get("plan") == "free" or raw.get("merged_into"):
         return False
-    return not any(m.label != "方案" for m in res.metrics)
+    return not any(m.label not in web_cache.DERIVED_LABELS for m in res.metrics)
 
 
 class ReadProgress:

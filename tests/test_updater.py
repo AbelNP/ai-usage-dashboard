@@ -31,8 +31,17 @@ class UpdaterTests(unittest.TestCase):
 
     def test_ignores_prerelease_and_bad_tags(self):
         self.assertIsNone(updater.latest_release(fake({"tag_name": "v9.0.0", "prerelease": True})))
-        self.assertIsNone(updater.latest_release(fake({"tag_name": "nightly"})))
-        self.assertIsNone(updater.latest_release(fake([])))
+
+    def test_bad_response_is_a_failure(self):
+        """回應格式不對（空物件、沒有版本號、不是物件）：當成檢查失敗，不清掉原本的新版提示，下次再查。"""
+        for bad in ({}, {"tag_name": "nightly"}, [], {"tag_name": None}):
+            with self.assertRaises(ValueError, msg=bad):
+                updater.latest_release(fake(bad))
+        settings = {"latest_release": {"version": "99.0", "url": updater.RELEASES_URL}}
+        with self.assertRaises(ValueError):
+            updater.check(settings, fake({}), now=1000)
+        self.assertNotIn("last_update_check", settings)  # 沒有記檢查時間：下次啟動會再查
+        self.assertEqual(updater.remembered(settings).version, "99.0")  # 新版提示還在
 
     def test_no_release_yet(self):
         import urllib.error

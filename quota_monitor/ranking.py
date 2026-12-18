@@ -161,6 +161,20 @@ class Rank:
         return "—" if self.remaining is None else f"{self.remaining * 100:.0f}%"
 
 
+def _stale_reason(res: ProviderResult, now: datetime, read_at: Optional[datetime]) -> str:
+    """舊資料回傳說明（「3 小時前、這次讀取失敗」），新資料回傳空字串。"""
+    from .web_cache import STALE_MINUTES, age_text  # 和卡片的「Stale：太久沒更新」同一個門檻；避免循環匯入
+
+    raw = res.raw if isinstance(res.raw, dict) else {}
+    # 這次有去讀、但失敗了，只能顯示上次的快取（單純開程式、aiud recommend 顯示快取不算失敗）
+    failed = bool((raw.get("provenance") or {}).get("cached")) and bool(res.errors or raw.get("last_attempt"))
+    age_min = (now - read_at).total_seconds() / 60 if read_at else 0.0
+    if not failed and age_min < STALE_MINUTES:
+        return ""
+    when = age_text(read_at, now) if read_at else "上次"
+    return when + ("、這次讀取失敗" if failed else "")
+
+
 def rank_one(key: str, name: str, res: Optional[ProviderResult], now: Optional[datetime] = None) -> Rank:
     now = now or datetime.now()
     if res is None or (res.errors and not res.metrics):
@@ -181,7 +195,8 @@ def rank_one(key: str, name: str, res: Optional[ProviderResult], now: Optional[d
         used = lambda i, m: 0.0 if i in passed else (  # noqa: E731
             (1.0 - float(m.ratio)) if m.higher_is_better else float(m.ratio))
         i, worst = max(limits, key=lambda x: used(*x))
-        remaining = max(0.0, 1.0 - used(i, worst))
+        # 四捨五入到 0.01%：1 - 0.9 在電腦裡是 0.0999…，不四捨五入的話「剩 10%」會被當成不到 10%
+        remaining = round(max(0.0, 1.0 - used(i, worst)), 4)
         hrs = resets[i]
         if hrs is not None and hrs <= 0:
             hrs = None  # 已經過了的重設時間不顯示成「1 分鐘後」
@@ -205,6 +220,7 @@ def rank_one(key: str, name: str, res: Optional[ProviderResult], now: Optional[d
         elif hrs is not None and hrs > 24 and remaining < 0.5:
             days = math.ceil(hrs / 24)
             advice += f"到重設前每天約 {remaining * 100 / days:.0f}%（{days} 天）。"
+        stale = _stale_reason(res, now, read_at)
         if passed and tier != "暫停":
             # 重設後應該有額度，但那只是推算、沒有真的讀到：不能排在剛讀到的服務前面
             names = "、".join(metrics[j].label.replace("（已使用）", "").replace("(used)", "").strip()
@@ -216,6 +232,14 @@ def rank_one(key: str, name: str, res: Optional[ProviderResult], now: Optional[d
                 remaining, basis = None, ""  # 全部都重設過：剩多少不知道，不顯示 100%
         elif passed:
             advice = "（部分上限讀取後已重設，按「讀取」更新。）" + advice
+        if stale and tier not in ("暫停", "待更新"):
+            # 舊資料（這次讀取失敗只能顯示快取、或太久沒讀）：上次看到的額度現在不一定還在，
+            # 不能排在剛讀到的服務前面；數字照樣顯示，但不推薦
+            tier = "待更新"
+            advice = f"這是{stale}的資料，現在的額度不一定還一樣，按「讀取」更新。（上次：{advice}）"
+            score = min(score, 0.25) - 0.05
+        elif stale:
+            advice = f"這是{stale}的資料。" + advice
         if res.raw.get("plan") == "free":
             score -= 0.15  # 免費方案的模型通常較弱：同樣有額度時，付費方案優先
             advice = "免費方案：" + advice

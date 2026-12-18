@@ -152,8 +152,14 @@ class OfflineTests(TempAppData):
         stale = ProviderResult("Claude", metrics=[Metric("每週（已使用）", "5%", 0.05)])
         stale.raw = {"provenance": {"cached": True}}
         self.assertEqual(cli.failed_keys({"claude": stale}, ["claude"]), ["claude"])
-        plan_only = ProviderResult("Muse Code", metrics=[Metric("方案", "未訂閱")])
-        self.assertEqual(cli.failed_keys({"muse_code": plan_only}, ["muse_code"]), [])
+        unsubscribed = ProviderResult("Muse Code", metrics=[Metric("方案", "未訂閱")])
+        unsubscribed.raw = {"plan": "free"}  # apply_plan：未訂閱＝沒有額度可查，不是讀取失敗
+        self.assertEqual(cli.failed_keys({"muse_code": unsubscribed}, ["muse_code"]), [])
+        # 手動填了方案、這次卻沒讀到用量：只有方案那一列，算沒讀到（和視窗版的「↻ 重讀失敗的」一致）
+        manual_only = ProviderResult("Claude", metrics=[Metric("方案", "Pro")])
+        self.assertEqual(cli.failed_keys({"claude": manual_only}, ["claude"]), ["claude"])
+        empty = ProviderResult("Notebook")
+        self.assertEqual(cli.failed_keys({"notebook": empty}, ["notebook"]), ["notebook"])
 
     def test_api_uses_providers_without_secrets_in_output(self):
         fake = ProviderResult("DeepSeek", metrics=[Metric("餘額", "US$12.30")])

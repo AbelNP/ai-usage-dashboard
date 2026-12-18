@@ -127,6 +127,77 @@ class RankingFieldsCacheTests(unittest.TestCase):
             self.assertEqual((a.tier, a.advice), (b.tier, b.advice), key)
 
 
+class CountdownCacheTests(unittest.TestCase):
+    """快取裡的重設券、優惠：倒數跟著時間重算，過期的不算可用。"""
+
+    def setUp(self):
+        self.env = mock.patch.dict(os.environ, {"APPDATA": tempfile.mkdtemp()})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+
+    def test_countdown_and_expiry(self):
+        res = ProviderResult("ChatGPT", metrics=[
+            Metric("5 小時（已使用）", "99%", 0.99),
+            Metric(web_reader.RESETS_LABEL, "可用 2 次"),
+            Metric("　└ 每週+5小時", "12月11日 上午6:00 到期", hint="剩 2 天 18 小時", deadline_hours=66),
+            Metric("　└ 每週+5小時", "12月20日 上午6:00 到期", hint="剩 9 天 18 小時", deadline_hours=234),
+            Metric("🎁 Isekai", "剩 3 天", deadline_hours=72),
+        ])
+        res.raw = {"free_resets": 2, "provenance": {"source": "x", "level": "high"}}
+        self.assertEqual(web_cache.save("chatgpt", res), "")
+        later = datetime.now() + timedelta(hours=70)
+        back = web_cache.cached_result("chatgpt", now=later)
+        rows = {(m.label, m.value): m for m in back.metrics}
+        first = back.metrics[2]
+        self.assertEqual((first.hint, first.deadline_hours), ("已過期", 0.0))
+        self.assertEqual(web_reader.deadline_level(first.deadline_hours), "")  # 過期的不再提醒
+        self.assertIn(back.metrics[3].hint, ("剩 6 天 20 小時", "剩 6 天 19 小時"))
+        self.assertIn(back.metrics[4].value, ("剩 2 小時", "剩 1 小時"))
+        self.assertEqual(back.raw["free_resets"], 1)
+        self.assertIn((web_reader.RESETS_LABEL, "可用 1 次"), rows)
+        # 都還沒過期：次數不變
+        soon = web_cache.cached_result("chatgpt", now=datetime.now() + timedelta(hours=1))
+        self.assertEqual(soon.raw["free_resets"], 2)
+        self.assertIn(soon.metrics[2].hint, ("剩 2 天 17 小時", "剩 2 天 16 小時"))
+
+
+class EmptyResultTests(unittest.TestCase):
+    """手動填了方案、這次卻讀到空白：視窗版、aiud 都要當成沒讀到，有上次的資料就顯示上次的。"""
+
+    def setUp(self):
+        self.env = mock.patch.dict(os.environ, {"APPDATA": tempfile.mkdtemp()})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+
+    def run_empty(self, plan):
+        from quota_monitor import cli, pipeline
+        empty = web_reader.result_from_text("Gemini Notebook", "u", "https://notebooklm.google.com/", "")
+        settings = {"web": {"sites": {"notebook": {"plan": plan}}}}
+        res = pipeline.finish_web_result(empty, "notebook", settings)
+        return res, pipeline.needs_reread(res), cli.failed_keys({"notebook": res}, ["notebook"])
+
+    def test_manual_plan_without_usage(self):
+        from quota_monitor import ranking
+        res, reread, failed = self.run_empty("Pro")
+        self.assertTrue(reread)
+        self.assertEqual(failed, ["notebook"])
+        self.assertEqual(ranking.rank_one("notebook", "N", res).tier, "未讀取")
+        # 有上次的資料：改顯示上次的（標示為舊資料），排名「待更新」
+        good = ProviderResult("Gemini Notebook", metrics=[Metric("每週（已使用）", "5%", 0.05)])
+        good.raw = {"provenance": {"source": "x", "level": "high"}}
+        self.assertEqual(web_cache.save("notebook", good), "")
+        res, reread, failed = self.run_empty("Pro")
+        self.assertTrue(res.raw["provenance"].get("cached"))
+        self.assertEqual([m.value for m in res.metrics], ["5%"])
+        self.assertTrue(reread)
+        self.assertEqual(failed, ["notebook"])
+        self.assertEqual(ranking.rank_one("notebook", "N", res).tier, "待更新")
+
+
 class CacheSafetyTests(unittest.TestCase):
     def setUp(self):
         self.env = mock.patch.dict(os.environ, {"APPDATA": tempfile.mkdtemp()})

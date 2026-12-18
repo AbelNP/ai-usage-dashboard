@@ -714,7 +714,7 @@ SOON_HOURS = 24 * 7   # 7 天內到期：橘色
 
 def deadline_level(hours: Optional[float]) -> str:
     """'urgent'（3 天內）、'soon'（7 天內）或 ''。"""
-    if hours is None:
+    if hours is None or hours <= 0:  # 已經過期：不再提醒
         return ""
     return "urgent" if hours <= URGENT_HOURS else "soon" if hours <= SOON_HOURS else ""
 

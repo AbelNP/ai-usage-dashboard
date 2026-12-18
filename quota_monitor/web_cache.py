@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from contextlib import contextmanager
@@ -195,11 +196,14 @@ def cached_result(key: str, now: Optional[datetime] = None, why: str = "") -> Op
         return None
     now = _aware(now or datetime.now())
     age_h = max(0.0, (now - fetched).total_seconds() / 3600)
+    expired = 0
     for m in metrics:
         if m.slices:
             m.slices = [tuple(s) for s in m.slices]
-        if m.deadline_hours is not None:  # 到期倒數要扣掉經過的時間
+        if m.deadline_hours is not None:  # 到期倒數要扣掉經過的時間，文字也跟著重算
+            was = m.deadline_hours
             m.deadline_hours = max(0.0, m.deadline_hours - age_h)
+            expired += _refresh_countdown(m, was)
     res = ProviderResult(entry.get("provider", key), metrics=metrics, fetched_at=fetched)
     prov = dict(entry.get("provenance") or {})
     prov["cached"] = True
@@ -207,9 +211,39 @@ def cached_result(key: str, now: Optional[datetime] = None, why: str = "") -> Op
     if isinstance(entry.get("merged_into"), str) and entry["merged_into"]:
         res.raw["merged_into"] = entry["merged_into"]
     if isinstance(entry.get("free_resets"), int) and not isinstance(entry.get("free_resets"), bool):
-        res.raw["free_resets"] = entry["free_resets"]
+        # 讀取之後已經過期的重設券不能再算可用
+        count = max(0, entry["free_resets"] - expired)
+        res.raw["free_resets"] = count
+        for m in metrics:
+            if m.label == RESETS_LABEL:
+                m.value = f"可用 {count} 次"
+                m.hint = "" if count else "目前沒有可用的重設"
     res.notes.append((why + "以下是上次成功讀取的資料，數字可能已經變了，僅供參考。").strip())
     return res
+
+
+RESETS_LABEL = "🔄 免費重設"  # 和 web_reader.RESETS_LABEL 一樣（web_reader 會匯入本模組，不能反過來匯入）
+_LEFT_RE = re.compile(r"剩 (?:\d+ 天(?: \d+ 小時)?|\d+ 小時|\d+ 分鐘)")
+
+
+def _left(hours: float) -> str:
+    if hours < 1:
+        return f"剩 {max(1, round(hours * 60))} 分鐘"
+    d, h = divmod(int(hours), 24)
+    return f"剩 {d} 天 {h} 小時" if d and h else f"剩 {d} 天" if d else f"剩 {h} 小時"
+
+
+def _refresh_countdown(m: Metric, was: float) -> int:
+    """把「剩 2 天 18 小時」改成現在的倒數；讀取之後才過期的寫「已過期」。回傳 1＝這一列剛過期的重設券。"""
+    gone = was > 0 and m.deadline_hours <= 0
+    for attr in ("value", "hint"):
+        text = getattr(m, attr) or ""
+        if _LEFT_RE.search(text):
+            new = "已過期" if gone else _LEFT_RE.sub(_left(m.deadline_hours), text, count=1)
+            if not gone and m.deadline_hours > 72:
+                new = new.replace("，快過期了", "")
+            setattr(m, attr, new)
+    return int(gone and m.label.startswith("　└") and (m.value or "").endswith("到期"))
 
 
 def age_text(fetched: datetime, now: Optional[datetime] = None) -> str:

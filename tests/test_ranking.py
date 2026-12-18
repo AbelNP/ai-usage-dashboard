@@ -143,6 +143,56 @@ class HigherIsBetterTests(unittest.TestCase):
         self.assertEqual(r.basis, "每週")
 
 
+class ThresholdTests(unittest.TestCase):
+    """剩 10%、30%、50% 的邊界：已使用和剩餘兩種寫法的結果要一樣（不受小數誤差影響）。"""
+
+    def tier(self, ratio, higher=False):
+        res = ProviderResult("X", metrics=[Metric("每週（已使用）", "", ratio, higher_is_better=higher)])
+        return ranking.rank_one("x", "X", res).tier
+
+    def test_boundaries(self):
+        cases = [(0.0999, "暫停"), (0.1, "省著用"), (0.1001, "省著用"), (0.2999, "省著用"), (0.3, "可以用"),
+                 (0.4999, "可以用"), (0.5, "推薦")]
+        for left, want in cases:
+            self.assertEqual(self.tier(1 - left), want, ("已使用", left))
+            self.assertEqual(self.tier(left, higher=True), want, ("剩餘", left))
+        self.assertEqual(self.tier(0.9), "省著用")  # 1 - 0.9 = 0.0999…：以前被當成不到 10%
+        self.assertEqual(self.tier(0.7), "可以用")
+        self.assertEqual(self.tier(0.5), "推薦")
+
+
+class StaleDataRankTests(unittest.TestCase):
+    """舊資料（超過 60 分鐘，或這次讀取失敗只能顯示快取）不能排在剛讀到的前面。"""
+
+    def res(self, used, minutes_ago, failed=False):
+        from datetime import timedelta
+
+        r = ProviderResult("X", metrics=[Metric("每週（已使用）", "", used)],
+                           fetched_at=(NOW - timedelta(minutes=minutes_ago)).astimezone())
+        r.raw = {"provenance": {"cached": True} if failed or minutes_ago else {}}
+        if failed:
+            r.errors = ["擴充功能讀取逾時"]
+        return r
+
+    def test_age_boundary(self):
+        self.assertEqual(ranking.rank_one("a", "A", self.res(0.05, 59), NOW).tier, "推薦")
+        old = ranking.rank_one("a", "A", self.res(0.05, 60), NOW)
+        self.assertEqual(old.tier, "待更新")
+        self.assertIn("1 小時前", old.advice)
+        self.assertEqual(old.remaining_text, "95%")  # 數字照樣顯示
+
+    def test_failed_refresh_and_mixed_order(self):
+        failed = ranking.rank_one("a", "A", self.res(0.05, 5, failed=True), NOW)
+        self.assertEqual(failed.tier, "待更新")
+        self.assertIn("這次讀取失敗", failed.advice)
+        # 剛開程式、單純顯示 5 分鐘前的快取（沒有讀取失敗）：照常推薦
+        self.assertEqual(ranking.rank_one("a", "A", self.res(0.05, 5), NOW).tier, "推薦")
+        week_old = self.res(0.05, 7 * 24 * 60, failed=True)
+        fresh = ProviderResult("B", metrics=[Metric("每週（已使用）", "", 0.2)], fetched_at=NOW.astimezone())
+        order = [r.key for r in ranking.rank_all([("old", "Old", week_old), ("new", "New", fresh)], NOW)]
+        self.assertEqual(order, ["new", "old"])
+
+
 class BadDateTests(unittest.TestCase):
     def test_impossible_dates_return_none(self):
         """網頁上的日期時間不合理（或 2/29 跨到平年）：回傳 None，不讓卡片或 aiud recommend 出錯。"""

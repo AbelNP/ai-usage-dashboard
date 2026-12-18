@@ -269,15 +269,11 @@ def _can_read_live(settings, args, out, err, payload: dict) -> bool:
 
 
 def failed_keys(results: dict[str, Optional[ProviderResult]], keys: list[str]) -> list[str]:
-    """這次沒有讀到新資料的網站：沒有結果、讀取失敗、或只能顯示上次的快取。"""
-    out = []
-    for k in keys:
-        r = results.get(k)
-        cached_copy = bool(r is not None and isinstance(r.raw, dict)
-                           and (r.raw.get("provenance") or {}).get("cached"))
-        if r is None or r.status != "ok" or cached_copy:
-            out.append(k)
-    return out
+    """這次沒有讀到新資料的網站：沒有結果，或照視窗版的同一套規則算「沒讀到」
+    （讀取失敗、診斷出問題、只能顯示上次的快取、只有方案名稱沒有用量）。"""
+    from .pipeline import needs_reread  # 避免循環匯入
+
+    return [k for k in keys if results.get(k) is None or needs_reread(results[k])]
 
 
 def live_exit(keys: list[str], failed: list[str], problem: str, got_any: bool) -> int:

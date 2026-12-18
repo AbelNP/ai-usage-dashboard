@@ -73,7 +73,13 @@ def latest_release(fetch: Callable[[str, float], bytes] = _fetch, timeout: float
     raw = fetch(API_URL, timeout)
     if len(raw) > MAX_BYTES:
         raise ValueError("版本資訊太大")
-    return parse(json.loads(raw.decode("utf-8")))
+    data = json.loads(raw.decode("utf-8"))
+    rel = parse(data)
+    if rel is None and not (isinstance(data, dict) and (data.get("draft") or data.get("prerelease"))):
+        # 「最新正式版」不會是草稿或預覽版：讀不到版本號就是回應有問題（被擋、格式改了），
+        # 當成檢查失敗，不能說「已是最新版」，也不能清掉原本的新版提示
+        raise ValueError("GitHub 回傳的版本資訊格式不對（找不到版本號）")
+    return rel
 
 
 def remembered(settings: dict) -> Optional[Release]:
@@ -110,6 +116,6 @@ def due(settings: dict, now: Optional[float] = None) -> bool:
 def check(settings: dict, fetch: Callable[[str, float], bytes] = _fetch,
           now: Optional[float] = None) -> Optional[Release]:
     """查一次；有比目前新的正式版就回傳它。會更新 settings 裡的上次檢查時間（由呼叫端存檔）。"""
+    rel = latest_release(fetch)  # 失敗會丟出例外：不記檢查時間，下次還會再查
     settings["last_update_check"] = int(time.time() if now is None else now)
-    rel = latest_release(fetch)
     return rel if rel and is_newer(rel.version) else None
