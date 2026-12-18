@@ -53,6 +53,13 @@ class DiagnoseTest(unittest.TestCase):
         self.assertEqual(self.kind(page("grok.com\nPerforming security verification\nThis website uses a security "
                                         "service to protect against malicious bots.", "https://grok.com/")), "bot")
 
+    def test_old_extension(self):
+        res = page("x" * 200)
+        res.errors.insert(0, "擴充功能是舊版（1.0.0），請到 chrome://extensions 重新載入")
+        d = diagnose.diagnose(res, "claude", RULES)
+        self.assertEqual(d["kind"], "ext_old")
+        self.assertIn("重新載入", d["fix"])
+
     def test_selector(self):
         d = diagnose.diagnose(page(SIDEBAR, log="v1.16.0 齒輪：找不到（畫面上有：x）"), "notebook", RULES)
         self.assertEqual(d["kind"], "selector")

@@ -387,6 +387,10 @@ class ProviderCard(ttk.Frame):
             if "page_text" in raw:
                 parts.append(f"【網址】\n{raw.get('url')}\n實際停留：{raw.get('final_url')}")
                 parts.append("【讀到的頁面文字】\n" + raw["page_text"])
+                if raw.get("extra_text"):
+                    parts.append("【補讀的分頁／選單文字】\n" + str(raw["extra_text"]))
+                if raw.get("click_log"):
+                    parts.append("【點選紀錄】\n" + str(raw["click_log"]).replace("；", "\n"))
             else:
                 parts.append("【原始回應】\n" + self.result.raw_text())
             text.insert("1.0", "\n\n".join(parts))

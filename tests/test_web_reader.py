@@ -234,11 +234,12 @@ class Handler(BaseHTTPRequestHandler):
 
 # Qwen：用量頁有「Agent 用量」「影片積分」兩個分頁，點了才換內容；旁邊有「升級」不能點
 QWEN_PAGE = ("<html><body><h2>用量</h2><button>升級</button>"
-             "<div role='tablist'><div role='tab' onclick=\"show('a')\">Agent 用量</div>"
-             "<div role='tab' onclick=\"show('v')\">影片積分</div></div><div id='c'></div><script>"
+             "<div role='tablist'><div role='tab' onclick=\"show('a',event)\">Agent 用量</div>"
+             "<div role='tab' onclick=\"show('v',event)\">影片積分</div></div><div id='c'></div><script>"
              "const C={a:'<p>方案額度</p><p>每週額度</p><p>7 天 0 小時後重置</p><p>剩餘</p><p>100%</p>',"
              "v:'<div><div>40</div><div>積分</div></div><div><span>訂閱 0</span><div>|</div><span>獎勵 40</span></div><h3>積分記錄</h3>'};"
-             "function show(k){setTimeout(()=>{document.getElementById('c').innerHTML=C[k]},300)}"
+             # 只理會真的滑鼠點擊（event.isTrusted）：程式產生的點擊不會換內容，要改用真實點擊
+             "function show(k,e){if(!e.isTrusted)return;setTimeout(()=>{document.getElementById('c').innerHTML=C[k]},300)}"
              "document.getElementById('c').innerHTML=C.a</script></body></html>")
 
 

@@ -19,6 +19,7 @@ KINDS = {
     "bot": ("🤖", "被網站的人機驗證擋住"),
     "selector": ("🧩", "頁面有開，但找不到用量（網站可能改版）"),
     "load": ("⏳", "頁面沒有載入完成"),
+    "ext_old": ("🔄", "擴充功能是舊版，需要重新載入"),
 }
 
 # 健康燈號：(顏色, 文字)
@@ -83,10 +84,11 @@ def diagnose(res: ProviderResult, key: str, rules: dict, mode: str = "extension"
         return out("login", f"按{login_btn}，在網站登入後再按「讀取」。"
                             "如果你平常的 Chrome 有好幾個設定檔，要在裝了擴充功能的那一個登入。", why)
     # 3) 沒載入
-    if "擴充功能讀取失敗" in errors or "擴充功能是舊版" in errors:
-        fix = ("到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入，再按「讀取」。"
-               if "舊版" in errors else "再按一次「讀取」；如果一直失敗，關掉 Chrome 重開後再試。")
-        return out("load", fix, errors[:120])
+    if "擴充功能是舊版" in errors:
+        return out("ext_old", "到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入，再按「讀取」。",
+                   errors[:120])
+    if "擴充功能讀取失敗" in errors:
+        return out("load", "再按一次「讀取」；如果一直失敗，關掉 Chrome 重開後再試。", errors[:120])
     if len(text.strip()) < 80:
         return out("load", f"在 {browser} 手動打開這個網站，看看是否正常顯示（網路、網站是否當機）；正常的話再按「讀取」。",
                    "讀到的頁面幾乎是空白" + (f"（{final_url[:60]}）" if final_url else ""))

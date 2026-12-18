@@ -545,7 +545,7 @@ class Bridge:
                 res.raw["rules_problem"] = str(data["rules_problem"])[:200]
                 res.notes.append("擴充功能沒有使用程式送去的網站規則（" + res.raw["rules_problem"] +
                                  "），改用擴充功能內建的規則。")
-            log = str(data.get("click_log") or "")[:300]
+            log = str(data.get("click_log") or "")[:800]
             if log:
                 res.raw["click_log"] = log
                 if not any(m.label != "方案" for m in res.metrics):

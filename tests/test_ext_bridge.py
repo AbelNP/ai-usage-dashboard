@@ -707,6 +707,8 @@ class RealExtensionTests(unittest.TestCase):
         log = res.raw.get("click_log", "")
         self.assertIn("影片積分", log, (log, res.raw.get("page_text", "")[:300]))
         self.assertIn("積分記錄", res.raw.get("extra_text", ""), log)
+        print("\n  Qwen 點選紀錄：", log)
+        self.assertIn("改用真實點擊", log)  # 網頁不理會程式產生的點擊：改用真實點擊
         self.assertIn("分頁內容讀到了", log)
         res = pipeline.finish_web_result(res, "qwen", {"web": {"sites": {}}}, save_cache=False)
         got = {m.label: m.value for m in res.metrics}

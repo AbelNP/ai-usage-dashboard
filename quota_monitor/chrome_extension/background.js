@@ -555,20 +555,54 @@ async function readSite(site, rules, job) {
         if (hit.ok) {
           clickLog.push("點「" + hit.desc.slice(0, 20) + "」分頁補讀");
           const waitRe = new RegExp(extraTab.wait, "i");
-          const until = Date.now() + 10000;
-          let last = null, got = false;
-          while (Date.now() < until && !(job && job.cancelled)) {
-            await sleep(800);
-            const again = await grab(tab.id);
-            if (again) last = again;
-            if (again && waitRe.test(again.text)) { got = true; break; }
+          let last = null;
+          const waitFor = async (ms) => {
+            const until = Date.now() + ms;
+            while (Date.now() < until && !(job && job.cancelled)) {
+              await sleep(800);
+              let again = null;
+              try { again = await grab(tab.id); } catch (e) { again = null; }
+              if (again) last = again;
+              if (again && waitRe.test(again.text)) return true;
+            }
+            return false;
+          };
+          // 1) 背景分頁等 4 秒；2) 沒換內容：改用真實點擊再等 5 秒；
+          // 3) 還是沒有：背景分頁的畫面被瀏覽器暫停了，把分頁短暫切到前景再等 6 秒，讀完切回原本的分頁
+          let got = await waitFor(4000);
+          if (!got && hit.hasXY && !(job && job.cancelled)) {
+            const err = await trustedClick(tab.id, hit.x, hit.y);
+            clickLog.push(err ? "真實點擊分頁：" + err : "分頁沒換內容，改用真實點擊");
+            got = await waitFor(5000);
+          }
+          if (!got && !(job && job.cancelled)) {
+            const release = await acquireExclusive();
+            let back = null;
+            try {
+              if (!(job && job.cancelled)) {
+                const [prev] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
+                if (prev && prev.id !== tab.id) back = prev.id;
+                await chrome.tabs.update(tab.id, { active: true });
+                clickLog.push("把分頁切到前景再等");
+                got = await waitFor(6000);
+                if (!got) {
+                  const again = await clickStep(tab.id, { text: extraTab.text });
+                  if (again.ok) got = await waitFor(5000);
+                }
+              }
+            } catch (e) {
+              clickLog.push("切到前景失敗：" + String((e && e.message) || e).slice(0, 60));
+            } finally {
+              if (back !== null) { try { await chrome.tabs.update(back, { active: true }); } catch (e) { /* 已關閉 */ } }
+              release();
+            }
           }
           // 沒等到預期的字也把最後看到的畫面帶回去：讓程式自己試著解析，也方便對照真實網頁
           if (last) extra += (extra ? "\n" : "") + last.text;
           // 沒讀到時只記下含「積分／credit」的幾行（不記整頁，避免把帳號名稱之類寫進紀錄）
           const hint = String((last && last.text) || "").split("\n").filter((x) => /積分|积分|credit/i.test(x))
             .map((x) => x.trim()).join("｜").slice(0, 80);
-          clickLog.push(got ? "分頁內容讀到了" : "分頁點了但 10 秒內沒看到預期內容［" + hint + "］");
+          clickLog.push(got ? "分頁內容讀到了" : "分頁點了但沒看到預期內容［" + hint + "］");
         } else {
           clickLog.push("找不到要補讀的分頁：" + String(hit.desc || "").slice(0, 60));
         }
