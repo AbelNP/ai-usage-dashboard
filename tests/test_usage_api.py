@@ -409,8 +409,10 @@ class UsageApiHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urlparse(self.path)
-        if u.path == "/claude-page":
+        if u.path in ("/claude-page", "/settings/usage"):
             return self._send(200, CLAUDE_PAGE, "text/html")
+        if u.path == "/claude-no-dialog":  # 網址的 #settings/usage 沒有打開設定視窗
+            return self._send(200, PAGE.format(t="claude-no-dialog"), "text/html")
         if u.path in ("/chatgpt-page", "/muse_code-page", "/jimeng-page", "/kling-page"):
             return self._send(200, PAGE.format(t=u.path.strip("/")), "text/html")
         if u.path == "/jm-dreamina-page":
@@ -462,7 +464,7 @@ class UsageApiHandler(BaseHTTPRequestHandler):
 
 @unittest.skipUnless(os.environ.get("TEST_CHROMIUM_PATH"), "未設定 TEST_CHROMIUM_PATH")
 class RealUsageApiTests(unittest.TestCase):
-    def _read(self, logged_in):
+    def _read(self, logged_in, only=None):
         from playwright.sync_api import sync_playwright
 
         from quota_monitor import ext_bridge
@@ -479,6 +481,8 @@ class RealUsageApiTests(unittest.TestCase):
                  ("jimeng", "即夢", base + "/jimeng-page"),
                  ("kling", "可靈 Kling", base + "/kling-page"),
                  ("dreamina", "Dreamina", base + "/jm-dreamina-page")]
+        if only:
+            sites = [(k, n, base + path) for k, n, path in only]
         ext = paired_extension_dir()
         c = Collector()
         with sync_playwright() as p:
@@ -501,6 +505,17 @@ class RealUsageApiTests(unittest.TestCase):
                 srv.shutdown()
         self.assertTrue(c.done.is_set(), "擴充功能沒有完成")
         return c.results
+
+    def test_claude_settings_fallback_url(self):
+        """設定視窗沒有自己打開：改開 /settings/usage 讀到 Duet 金額和免費重設（不必切到前景）。"""
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        res = self._read(True, only=[("claude", "Claude 訂閱", "/claude-no-dialog#settings/usage")])["claude"]
+        log = res.raw.get("click_log", "")
+        self.assertIn("改開設定頁網址後另外讀到設定頁文字", log)
+        self.assertNotIn("切到前景", log)
+        web_reader.apply_site_parser(res, "claude")
+        web_reader.apply_page_extras(res, "claude")
+        self.assertIn("Claude Duet 額度（已使用）", [m.label for m in res.metrics if "$" in m.value])
 
     def test_usage_apis(self):
         sys.path.insert(0, str(Path(__file__).resolve().parent))

@@ -411,6 +411,11 @@ class ExtractTests(unittest.TestCase):
                                ("🎁 歲末使用量", "2 倍用量", "1月3日 結束")])
         web_reader.apply_free_resets(res)
         self.assertEqual(res.raw["free_resets"], 1)
+        # 另一種進度說明的寫法
+        other = text.replace("現在：4 小時 13 分（共 5 小時）", "現在：5 小時中的 14 分鐘")
+        res = web_reader.result_from_text("Claude", url, url, other)
+        web_reader.apply_site_parser(res, "claude")
+        self.assertEqual(res.metrics[0].label, "目前工作階段（已使用）")
 
     def test_grok_dashboard(self):
         text = ("Welcome, alex.\nPremium\nRenews Jan 26, 2027\nUpgrade\n1%\nused\nResets Dec 17, 2026 (UTC)\n"

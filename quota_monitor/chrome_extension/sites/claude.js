@@ -105,6 +105,10 @@ defineSite("claude", {
   usage: {
     name: "Claude 用量 API", func: claudeUsage, format: formatClaudeUsage,
     // API 讀到之後，再等設定視窗畫出「使用量」：讀 Claude Duet 的金額與重設時間、「照目前的速度…」提醒、完整重設
-    page: { want: "目前工作階段|本週|由我們為您負擔|Current session|This week|covered by", ms: 8000 },
+    // want：設定視窗開始畫了；done：下半部（由我們為您負擔的使用量、上限重設次數）也畫出來了
+    page: { want: "目前工作階段|本週|由我們為您負擔|Current session|This week|covered by",
+            done: "由我們為您負擔|上限重設|完整重設|covered by|full reset|limit resets?", ms: 10000,
+            // 設定視窗沒有自己打開（網址的 #settings/usage 失效）：改開設定頁的網址
+            alt_url: "/settings/usage" },  // 同一個網站底下的路徑
   },
 });

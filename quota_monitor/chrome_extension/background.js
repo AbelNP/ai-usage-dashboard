@@ -320,19 +320,69 @@ async function readSite(site, rules, job) {
         let pageLog = "";
         if (S.usage.page) {
           const wantRe = new RegExp(S.usage.page.want, "i");
-          const end = Date.now() + (S.usage.page.ms || 8000);
-          while (Date.now() < end && !(job && job.cancelled)) {
-            let p = null;
-            try { p = await grab(tab.id); } catch (e) { p = null; }
-            if (p && wantRe.test(p.text || "")) {
-              await sleep(1500); // 下面幾段（例如「由我們為您負擔的使用量」）常常晚一點才出現
-              try { p = await grab(tab.id); } catch (e) { /* 用上一次讀到的 */ }
-              pageText = (p && p.text) || "";
-              break;
+          const doneRe = S.usage.page.done ? new RegExp(S.usage.page.done, "i") : null;
+          let complete = false;
+          // 設定視窗常常一段一段畫出來（節日活動時上面多一個橫幅，下半部更晚出現）：
+          // 看到開頭之後繼續等到下半部也出現、而且文字不再變，才算讀完
+          const waitPage = async (ms) => {
+            const end = Date.now() + ms;
+            let prev = "", stable = 0;
+            while (Date.now() < end && !(job && job.cancelled)) {
+              let p = null;
+              try { p = await grab(tab.id); } catch (e) { p = null; }
+              const t = (p && p.text) || "";
+              if (wantRe.test(t)) {
+                stable = t === prev ? stable + 1 : 0;
+                prev = pageText = t;
+                complete = !doneRe || doneRe.test(t);
+                // 下半部也有了、連續兩次一樣；或是沒有下半部的帳號（沒有 Duet、沒有重設券），連續 4 次都沒再變
+                if ((complete && stable >= 1) || stable >= 3) { complete = true; return true; }
+              }
+              await sleep(1000);
             }
-            await sleep(1000);
+            return !!pageText;
+          };
+          let how = "";
+          let seen = await waitPage(S.usage.page.ms || 8000);
+          let alt = "";
+          try {
+            if (S.usage.page.alt_url) alt = new URL(S.usage.page.alt_url, (await chrome.tabs.get(tab.id)).url || site.url).href;
+          } catch (e) { alt = ""; }
+          if (!seen && alt && urlAllowed(alt) && !(job && job.cancelled)) {
+            // 2) 在背景改開設定頁的網址（同一個網站、沿用登入，不切換分頁）
+            try {
+              await chrome.tabs.update(tab.id, { url: alt });
+              await waitLoaded(tab.id, 30000);
+              await sleep(1500);
+              how = "改開設定頁網址後";
+              seen = await waitPage(10000);
+            } catch (e) {
+              how = "改開設定頁網址失敗（" + String((e && e.message) || e).slice(0, 40) + "）";
+            }
           }
-          pageLog = pageText ? "；另外讀到設定頁文字" : "；設定頁文字沒有出現（只顯示 API 的資料）";
+          // 3) 還是完全沒看到才切到前景（讀到一部分就用讀到的，不打擾使用者）
+          if (!seen && !(job && job.cancelled)) {
+            // 背景分頁的畫面會被瀏覽器暫停繪製：把分頁短暫切到前景再等，讀完切回原本的分頁
+            const release = await acquireExclusive();
+            let back = null;
+            try {
+              if (!(job && job.cancelled)) {
+                const [prev] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
+                if (prev && prev.id !== tab.id) back = prev.id;
+                await chrome.tabs.update(tab.id, { active: true });
+                how = (how ? how + "、" : "") + "切到前景後";
+                await waitPage(7000);
+              }
+            } catch (e) {
+              how = "切到前景失敗（" + String((e && e.message) || e).slice(0, 40) + "）";
+            } finally {
+              if (back !== null) { try { await chrome.tabs.update(back, { active: true }); } catch (e) { /* 已關閉 */ } }
+              release();
+            }
+          }
+          pageLog = !pageText ? "；" + how + "設定頁文字沒有出現（只顯示 API 的資料）"
+            : complete ? "；" + how + "另外讀到設定頁文字"
+            : "；" + how + "設定頁只讀到上半部（下面的 Duet 金額、免費重設可能沒有）";
         }
         let info = {};
         try { info = await chrome.tabs.get(tab.id); } catch (e) { /* 分頁已關閉 */ }
