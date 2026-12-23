@@ -131,6 +131,19 @@ class ApiBlockTests(unittest.TestCase):
         self.assertEqual(res.notes[0], "⚠ 照目前的速度，您的額度星期六上午就會用完，撐不到星期一重設。")
         self.assertIn("zz_test", res.raw["page_text"])  # 不認得的代號：按「詳細」看得到
 
+    def test_claude_holiday_bonus_from_page(self):
+        # 節日活動期間：設定頁另有「歲末使用量 可用 2 倍久」，API 讀到時也補在卡片上（只加一次）
+        block = ("【用量 API】\nClaude Pro\n百分比｜5 小時工作階段｜15｜2026-12-23T01:50:00Z\n【/用量 API】")
+        res = web_reader.result_from_text("Claude 訂閱", "u", "https://claude.ai/new", block,
+                                          web_reader.LOGIN_HINT_EXTENSION)
+        res.raw["extra_text"] = ("您的使用量\n2 倍使用量及一次免費重設\n目前工作階段\n2 倍\n於 上午9:50 重設\n15%\n"
+                                 "由我們為您負擔的使用量\n歲末使用量\n1月3日 結束\n可用 2 倍久")
+        web_reader.apply_site_parser(res, "claude")
+        web_reader.apply_page_extras(res, "claude")
+        web_reader.apply_page_extras(res, "claude")
+        bonus = [(m.label, m.value, m.hint) for m in res.metrics if m.label.startswith("🎁")]
+        self.assertEqual(bonus, [("🎁 歲末使用量", "2 倍用量", "1月3日 結束")])
+
     def test_claude_page_extras_only_for_api_reads(self):
         # 沒有設定頁文字、或這次本來就是讀畫面：不動
         res = web_reader.result_from_text("Claude 訂閱", "u", "https://claude.ai/new", BLOCK,

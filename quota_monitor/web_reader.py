@@ -682,6 +682,10 @@ def apply_page_extras(res: ProviderResult, key: str) -> None:
         if PACE_RE.search(line) and len(line) <= 160:
             res.notes.insert(0, "⚠ " + PACE_PREFIX_RE.sub("", line))
             break
+    # 節日加碼（「歲末使用量 可用 2 倍久」）也只在設定頁上
+    from .sites.claude import parse_claude_bonus  # 避免循環匯入
+    have = {m.label for m in res.metrics}
+    res.metrics.extend(b for b in parse_claude_bonus(extra) if b.label not in have)
     # 「完整重設（免費重設）」也只在設定頁上：接到 page_text 後面，讓 apply_free_resets 讀得到
     if parse_free_resets(extra)[0] is not None:
         res.raw["page_text"] = (res.raw.get("page_text", "") + "\n" + extra)[:40_000]

@@ -214,6 +214,11 @@ class Handler(BaseHTTPRequestHandler):
                                    "</body></html>"), 200, {}
         elif self.path == "/qwen-usage":
             body, status, extra = QWEN_PAGE, 200, {}
+        elif self.path == "/reset-trap":
+            # 規則要擴充功能去點「免費重設」：會用掉使用者的重設券，安全限制應該擋下來
+            body, status, extra = ("<html><body><h1>Kimi 訂閱</h1><p>總使用量 12%</p>"
+                                   "<button onclick=\"document.body.insertAdjacentHTML('beforeend','<p>CLICKED</p>')\">免費重設</button>"
+                                   "</body></html>"), 200, {}
         elif self.path == "/slow":
             body, status, extra = HTML_SLOW, 200, {}
         elif self.path == "/flow":
@@ -387,6 +392,25 @@ class ExtractTests(unittest.TestCase):
         self.assertAlmostEqual(duet.ratio, 0.24)
         self.assertNotIn("已使用 US$120 / US$500", ms)
         self.assertNotIn("週一上午9:00 重設", ms)
+
+    def test_claude_holiday_page(self):
+        """節日活動：用量列旁多了「2 倍」標籤和「現在：…（共 5 小時）」，上方有活動橫幅；名稱不能認錯，橫幅不當成額度。"""
+        text = ("您的使用量\nPro\n2 倍使用量及一次免費重設\n作為節日禮物，在 1月3日 下午4:00 [PT] 前您最多可享有 2 倍的使用量，"
+                "另可獲得一次使用量限制重設，須於 12月25日 下午3:59 [GMT+8] 前使用。\n免費重設\n"
+                "目前工作階段\n2 倍\n於 上午9:50 重設\n現在：4 小時 13 分（共 5 小時）\n15%\n"
+                "本週\n星期一上午9:00 重設\n目前：第 3 天（共 7 天）\n34%\n由我們為您負擔的使用量\n"
+                "歲末使用量\n1月3日 結束\n可用 2 倍久\nClaude Duet 額度\n週一上午9:00 重設\n已使用 US$10.25 / US$500\n"
+                "上限重設次數\n完整重設\n於 12月25日 下午3:59 [GMT+8] 到期\n免費重設")
+        url = "https://claude.ai/new#settings/usage"
+        res = web_reader.result_from_text("Claude", url, url, text)
+        web_reader.apply_site_parser(res, "claude")
+        got = [(m.label, m.value, m.hint) for m in res.metrics if not m.value.endswith("到期")]
+        self.assertEqual(got, [("目前工作階段（已使用）", "15%", "於 上午9:50 重設"),
+                               ("本週（已使用）", "34%", "星期一上午9:00 重設"),
+                               ("Claude Duet 額度（已使用）", "US$10.25 / US$500", "週一上午9:00 重設"),
+                               ("🎁 歲末使用量", "2 倍用量", "1月3日 結束")])
+        web_reader.apply_free_resets(res)
+        self.assertEqual(res.raw["free_resets"], 1)
 
     def test_grok_dashboard(self):
         text = ("Welcome, alex.\nPremium\nRenews Jan 26, 2027\nUpgrade\n1%\nused\nResets Dec 17, 2026 (UTC)\n"

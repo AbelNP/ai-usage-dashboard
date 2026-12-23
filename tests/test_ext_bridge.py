@@ -594,6 +594,13 @@ class RealExtensionTests(unittest.TestCase):
 
     def test_hot_patched_rules_and_safety(self):
         """程式送來的規則（熱修補）會被使用；但規則叫擴充功能去點「升級」時，安全限制會擋下來。"""
+        self._blocked_click("/upgrade-trap", "^(升級|upgrade)$")
+
+    def test_free_reset_button_is_never_clicked(self):
+        """規則叫擴充功能去點「免費重設」（會用掉重設券）：安全限制一樣擋下來。"""
+        self._blocked_click("/reset-trap", "^(免費重設|使用重置|reset)$")
+
+    def _blocked_click(self, path, text_re):
         from unittest import mock
 
         from playwright.sync_api import sync_playwright
@@ -602,7 +609,7 @@ class RealExtensionTests(unittest.TestCase):
 
         rules = site_rules.for_extension()
         rules = dict(rules, version=rules["version"] + 1,
-                     sites=dict(rules["sites"], kimi={"click_steps": [{"text": "^(升級|upgrade)$"}],
+                     sites=dict(rules["sites"], kimi={"click_steps": [{"text": text_re}],
                                                       "click_done": "已升級"}))
         srv = ThreadingHTTPServer(("127.0.0.1", 0), SiteHandler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -618,7 +625,7 @@ class RealExtensionTests(unittest.TestCase):
                     ctx.wait_for_event("serviceworker", timeout=15_000)
                 c = Collector()
                 bridge = ext_bridge.Bridge(opener=lambda u: ctx.new_page().goto(u), ports=())
-                bridge.start([("kimi", "Kimi", base + "/upgrade-trap")], "chrome", c.on_result, c.on_done)
+                bridge.start([("kimi", "Kimi", base + path)], "chrome", c.on_result, c.on_done)
                 for _ in range(240):
                     if c.done.is_set():
                         break
