@@ -216,7 +216,7 @@ AI 網站（已登入的分頁）──► Chrome 擴充功能 ──► 本機 
 
 ### 打包成單一 .exe
 
-雙擊 `build.bat` 產生 `dist\AIUsageDashboard.exe`，或 `build_cli.bat` 產生 `dist\aiud.exe`，可以複製到沒有安裝 Python 的電腦使用。
+雙擊 `build.bat` 產生 `dist\AIUsageDashboard.exe`（會先關掉開著的舊版，建好後自動啟動新版），或 `build_cli.bat` 產生 `dist\aiud.exe`，可以複製到沒有安裝 Python 的電腦使用。
 打包參數寫在 `tools/build_exe.py`，兩個批次檔和 GitHub Actions 共用同一份。從舊版升級時，請先刪除 `.venv` 資料夾，讓套件重新安裝。
 
 ### 發佈新版（維護者）

@@ -210,7 +210,7 @@ API quotas can refresh automatically every 5 / 15 / 30 / 60 minutes.
 
 ### Build a single .exe
 
-Double-click `build.bat` for `dist\AIUsageDashboard.exe`, or `build_cli.bat` for `dist\aiud.exe`. Both run on PCs without Python. The PyInstaller options live in `tools/build_exe.py`, shared by both batch files and GitHub Actions. If you are upgrading from an older version, delete `.venv` first.
+Double-click `build.bat` for `dist\AIUsageDashboard.exe` (it closes a running copy first and starts the new build when done), or `build_cli.bat` for `dist\aiud.exe`. Both run on PCs without Python. The PyInstaller options live in `tools/build_exe.py`, shared by both batch files and GitHub Actions. If you are upgrading from an older version, delete `.venv` first.
 
 ### Releasing (maintainers)
 

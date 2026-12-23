@@ -3,6 +3,11 @@
 各版本改了什麼。「擴充功能」是 `quota_monitor/chrome_extension/manifest.json` 的版本：
 擴充功能版本有變時，更新程式後要到 `chrome://extensions` 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。
 
+## 未發布
+
+- `build.bat` 建置前先關掉開著的舊版（避免 exe 被鎖住覆蓋失敗），建好後自動啟動新的 `AIUsageDashboard.exe`；
+  建置失敗則不啟動，視窗停著顯示錯誤。
+
 ## 1.53.1（擴充功能 1.27.4）
 
 - Claude 用 API 讀到後，設定頁（Duet 金額、節日加碼、免費重設）常常沒讀到：
