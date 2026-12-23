@@ -331,15 +331,21 @@ class ProviderCard(ttk.Frame):
             left = f"剩 {m.ratio * 100:.0f}%"
             m = Metric(m.label.replace("（剩餘）", "（已使用）"), f"{(1 - m.ratio) * 100:.0f}%", 1 - m.ratio,
                        hint=f"{left}；{m.hint}" if m.hint else left, deadline_hours=m.deadline_hours)
-        # 數值較長時（例如「12/13 06:08 到期」），標籤換行讓出空間
-        wrap = 175 if len(m.value) > 8 else 250
+        # 數值較長時（例如「12/13 06:08 到期」），標籤換行讓出空間；很長的（「US$10.25 / US$500」）再把字縮小
+        long_value = len(m.value) > 12
+        wrap = 110 if long_value else 175 if len(m.value) > 8 else 250
         ttk.Label(self.body, text=m.label, style="Card.TLabel", wraplength=wrap, justify="left").grid(
             row=row, column=0, sticky="w", pady=2)
         level = web_reader.deadline_level(m.deadline_hours)
         value_style = {"urgent": "UrgentValue.TLabel", "soon": "SoonValue.TLabel"}.get(level, "Value.TLabel")
+        if long_value:
+            value_style = "Small" + value_style
         value_text = ("⏰ " + m.value) if level == "urgent" and m.value else m.value
         val = ttk.Label(self.body, text=value_text, style=value_style, anchor="e", justify="right")
-        if len(m.label) <= 4:
+        if long_value:
+            # 很長的數值：可以延伸到左欄（標籤已換行縮到 110 寬），不受其他列的長標籤影響而被切掉
+            val.grid(row=row, column=0, columnspan=2, sticky="e", pady=2, padx=(118, 0))
+        elif len(m.label) <= 4:
             # 標籤很短（例如「方案」）：數值可以延伸到左欄，長的方案名稱（Google AI Pro）才不會被其他列的長標籤擠掉
             val.grid(row=row, column=0, columnspan=2, sticky="e", pady=2, padx=(48, 0))
         else:
@@ -974,6 +980,10 @@ class App(tk.Tk):
         # 期限提醒：3 天內紅色、7 天內橘色
         s.configure("UrgentValue.TLabel", background="#FFFFFF", foreground="#D93025", font=(f, 10, "bold"))
         s.configure("SoonValue.TLabel", background="#FFFFFF", foreground="#E37400", font=(f, 10, "bold"))
+        # 很長的數值（金額「US$10.25 / US$500」、到期時間「⏰ 12/25 15:59 到期」）：字小一號，卡片才放得下
+        s.configure("SmallValue.TLabel", background="#FFFFFF", font=(f, 9, "bold"))
+        s.configure("SmallUrgentValue.TLabel", background="#FFFFFF", foreground="#D93025", font=(f, 9, "bold"))
+        s.configure("SmallSoonValue.TLabel", background="#FFFFFF", foreground="#E37400", font=(f, 9, "bold"))
         s.configure("UrgentNote.TLabel", background="#FFFFFF", foreground="#D93025", font=(f, 9, "bold"))
         s.configure("SoonNote.TLabel", background="#FFFFFF", foreground="#E37400", font=(f, 9))
         s.configure("UrgentBanner.TLabel", background="#FCE8E6", foreground="#C5221F", font=(f, 9, "bold"))
