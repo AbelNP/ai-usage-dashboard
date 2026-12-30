@@ -682,6 +682,20 @@ def apply_page_extras(res: ProviderResult, key: str) -> None:
         if PACE_RE.search(line) and len(line) <= 160:
             res.notes.insert(0, "⚠ " + PACE_PREFIX_RE.sub("", line))
             break
+    # 「本週」展開的細項（Claude Code／對話／Cowork）和「最高 2 倍」標籤：接在 API 的每週（所有模型）那一列
+    from .sites.claude import parse_claude_week  # 避免循環匯入
+    rows, peak, _ = parse_claude_week(extra)
+    week = next((i for i, m in enumerate(res.metrics) if m.label.startswith(("每週（所有模型", "本週"))), None)
+    if week is not None and (rows or peak):
+        w = res.metrics[week]
+        if peak and peak not in (w.hint or ""):
+            w.hint = f"{w.hint}；{peak}" if w.hint else peak
+        have = {m.label for m in res.metrics}
+        api_names = {m.label.split("（")[1].split("，")[0].rstrip("）") for m in res.metrics
+                     if m.label.startswith("每週（") and "（" in m.label}
+        # API 已經有自己一列的（例如「每週（Cowork）」）不再重複
+        add = [r for r in rows if r.label not in have and r.label[3:] not in api_names]
+        res.metrics[week + 1:week + 1] = add
     # 節日加碼（「歲末使用量 可用 2 倍久」）也只在設定頁上
     from .sites.claude import parse_claude_bonus  # 避免循環匯入
     have = {m.label for m in res.metrics}

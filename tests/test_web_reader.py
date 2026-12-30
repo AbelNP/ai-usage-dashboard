@@ -417,6 +417,20 @@ class ExtractTests(unittest.TestCase):
         web_reader.apply_site_parser(res, "claude")
         self.assertEqual(res.metrics[0].label, "目前工作階段（已使用）")
 
+    def test_claude_week_detail(self):
+        """「本週」展開後的 Claude Code／對話／Cowork 是細項，不能把本週變成圓餅圖；「最高 2 倍」寫在說明。"""
+        base = ("您的使用量\nPro\n目前工作階段\n2 倍\n於 下午3:30 重設\n現在：1 小時 30 分（共 5 小時）\n19%\n"
+                "本週\n最高 2 倍\n星期一上午9:00 重設\n目前：第 3 天（共 7 天）\n17%\n")
+        url = "https://claude.ai/new#settings/usage"
+        for text, detail in ((base, []), (base + "Claude Code\n8%\n對話\n8%\nCowork\n1%\n",
+                                          [("　└ Claude Code", "8%"), ("　└ 對話", "8%"), ("　└ Cowork", "1%")])):
+            res = web_reader.result_from_text("Claude", url, url, text)
+            web_reader.apply_site_parser(res, "claude")
+            got = [(m.label, m.value) for m in res.metrics]
+            self.assertEqual(got, [("目前工作階段（已使用）", "19%"), ("本週（已使用）", "17%")] + detail)
+            self.assertEqual(res.metrics[1].hint, "星期一上午9:00 重設；節日加碼 最高 2 倍")
+            self.assertFalse(res.metrics[1].slices)
+
     def test_grok_dashboard(self):
         text = ("Welcome, alex.\nPremium\nRenews Jan 26, 2027\nUpgrade\n1%\nused\nResets Dec 17, 2026 (UTC)\n"
                 "Grok Bot 1%\nWeekly included usage\nAdditional usage\nAuto top-up\nBuy credits\n$0.00\n"

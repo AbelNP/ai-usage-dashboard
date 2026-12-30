@@ -20,6 +20,10 @@ _NOISE_LINE_RE = re.compile(
     r"|\d+(?:\.\d+)?\s*(?:倍|x|×)\s*(?:使用量|用量|usage).{0,30})$", re.I)
 # 節日活動：「由我們為您負擔的使用量」裡的「歲末使用量／1月3日 結束／可用 2 倍久」
 _BONUS_RE = re.compile(r"^(?:可用|可享)?\s*(\d+(?:\.\d+)?)\s*(?:倍久?|x(?:\s*(?:longer|usage))?)$", re.I)
+# 「本週」旁的活動標籤「最高 2 倍」（英文「Up to 2x」）
+_PEAK_RE = re.compile(r"^(?:最高|最多|up to)\s*(\d+(?:\.\d+)?)\s*(?:倍|x|×)$", re.I)
+_WEEK_RE = re.compile(r"^(?:本週|本周|this week)$", re.I)
+_PCT_LINE_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*[%％]$")
 _BONUS_END_RE = re.compile(r"^(?:於\s*)?(.{2,20}?)\s*(?:結束|结束|截止|ends?)$|^ends?\s+(.{2,20})$", re.I)
 
 
@@ -45,10 +49,42 @@ def parse_claude_bonus(text: str) -> list[Metric]:
     return out
 
 
+def parse_claude_week(text: str) -> tuple[list[Metric], str, set[int]]:
+    """「本週」展開後依產品分開的用量（Claude Code 8%／對話 8%／Cowork 1%）和旁邊的「最高 2 倍」標籤。
+
+    回傳（細項列、標籤說明、細項佔用的行號）；行號讓 parse_claude 解析主列時跳過細項，
+    否則「本週 17%」會被當成圓餅圖的總和。"""
+    from ..web_reader import _text_lines
+    lines = _text_lines(text)
+    start = next((i for i, ln in enumerate(lines) if _WEEK_RE.match(ln)), None)
+    if start is None:
+        return [], "", set()
+    peak, main = "", None
+    for i in range(start + 1, min(start + 8, len(lines))):
+        if (p := _PEAK_RE.match(lines[i])) and not peak:
+            peak = f"節日加碼 最高 {p.group(1)} 倍"
+        if _PCT_LINE_RE.match(lines[i]):
+            main = i
+            break
+    rows, used = [], set()
+    i = (main + 1) if main is not None else len(lines)
+    # 主列百分比後面：一行名稱、一行百分比，一組一組接下去（名稱短、不是下一段的標題）
+    while i + 1 < len(lines) and len(rows) < 8:
+        name, pct = lines[i], _PCT_LINE_RE.match(lines[i + 1])
+        if not pct or not (1 <= len(name) <= 24) or _RESET_LINE_RE.search(name) or _PCT_LINE_RE.match(name):
+            break
+        rows.append(Metric("　└ " + name, f"{pct.group(1)}%"))
+        used.update((i, i + 1))
+        i += 2
+    return rows, peak, used
+
+
 def parse_claude(text: str) -> list[Metric]:
     from ..web_reader import STORAGE_RE, _text_lines, extract_metrics
     bonus = parse_claude_bonus(text)
-    text = "\n".join(ln for ln in _text_lines(text) if not _NOISE_LINE_RE.match(ln))
+    week_rows, peak, week_used = parse_claude_week(text)
+    text = "\n".join(ln for i, ln in enumerate(_text_lines(text))
+                     if i not in week_used and not _NOISE_LINE_RE.match(ln) and not _PEAK_RE.match(ln))
     out = [m for m in extract_metrics(text) if not STORAGE_RE.search(f"{m.label} {m.value}")]
     for m in out:
         if m.value.endswith("%") and not m.slices and not re.search(r"已使用|used", m.label, re.I):
@@ -73,7 +109,14 @@ def parse_claude(text: str) -> list[Metric]:
         out.append(Metric(f"{name}（已使用）", f"{mm.group(1)} / {mm.group(2)}",
                           used / total if total else None, hint=reset))
     names = {b.label[2:] for b in bonus}
-    return [m for m in out if m.label not in names] + bonus
+    out = [m for m in out if m.label not in names]
+    # 本週的細項接在本週那一列後面；「最高 2 倍」寫在本週的說明裡
+    week = next((k for k, m in enumerate(out) if _WEEK_RE.match(m.label.replace("（已使用）", ""))), None)
+    if week is not None:
+        if peak:
+            out[week].hint = f"{out[week].hint}；{peak}" if out[week].hint else peak
+        out[week + 1:week + 1] = week_rows
+    return out + bonus
 
 
 # 付費方案名稱（整行比對側邊欄、帳戶選單上的方案標籤）

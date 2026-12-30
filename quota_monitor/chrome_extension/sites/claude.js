@@ -109,6 +109,9 @@ defineSite("claude", {
     page: { want: "目前工作階段|本週|由我們為您負擔|Current session|This week|covered by",
             done: "由我們為您負擔|上限重設|完整重設|covered by|full reset|limit resets?", ms: 10000,
             // 設定視窗沒有自己打開（網址的 #settings/usage 失效）：改開設定頁的網址
-            alt_url: "/settings/usage" },  // 同一個網站底下的路徑
+            alt_url: "/settings/usage",  // 同一個網站底下的路徑
+            // 「本週」旁的 ⌄：展開後才看得到依產品分開的用量；skip：頁面上已經有細項（已展開）就不點
+            expand: { text: "^(本週|本周|This week)$",
+                      skip: "(^|\\n)(本週|本周|This week)\\n(?:[^\\n]*\\n){0,5}?\\d+(?:\\.\\d+)?\\s*%\\n[^\\n%]{1,24}\\n\\d+(?:\\.\\d+)?\\s*%" } },
   },
 });

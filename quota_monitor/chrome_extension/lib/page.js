@@ -403,3 +403,51 @@ function hoverStep(tabId, step) {
     },
   }).then((rs) => rs[0].result).catch(() => false);
 }
+
+// 展開清單（例如 Claude 設定頁「本週」旁的 ⌄）：找到整行文字符合 textSrc 的標籤，點它那一列的展開按鈕。
+// 只點展開開關（aria-expanded），已經展開（aria-expanded="true"）就不點；一樣套用 NEVER_CLICK 安全限制。
+// 那一列裡的「星期一上午9:00 重設」是重設時間、不是按鈕，比對安全限制時先拿掉有數字的重設時間行。
+function expandInPage(textSrc, neverSrc) {
+  const NEVER = new RegExp(neverSrc, "i");
+  const textRe = new RegExp(textSrc, "i");
+  const box = (el) => { const r = el.getBoundingClientRect(); return r.width >= 4 && r.height >= 4 ? r : null; };
+  const lines = (el) => (el.innerText || el.textContent || "").split("\n").map((x) => x.trim()).filter(Boolean);
+  let label = null, area = Infinity;
+  for (const el of document.querySelectorAll("body *")) {
+    if (el.children.length > 3) continue;
+    const r = box(el);
+    if (!r) continue;
+    const ls = lines(el);
+    if (ls.length !== 1 || !textRe.test(ls[0])) continue;
+    if (r.width * r.height < area) { area = r.width * r.height; label = el; }
+  }
+  if (!label) return "MISS:找不到標籤";
+  const lr = label.getBoundingClientRect();
+  const cy = lr.top + lr.height / 2;
+  const sameRow = (el) => { const r = box(el); return r && Math.abs(r.top + r.height / 2 - cy) < 40; };
+  let toggle = null;
+  for (let n = label, d = 0; n && n !== document.body && d < 5 && !toggle; n = n.parentElement, d++) {
+    if (n.hasAttribute("aria-expanded")) { toggle = n; break; }
+    toggle = [...n.querySelectorAll("[aria-expanded]")].find(sameRow) || null;
+  }
+  if (!toggle) toggle = label.closest("button, [role='button']");
+  if (!toggle) {
+    // 只有圖示（⌄）的小按鈕，和標籤在同一列
+    for (let n = label.parentElement, d = 0; n && n !== document.body && d < 4 && !toggle; n = n.parentElement, d++) {
+      toggle = [...n.querySelectorAll("button, [role='button']")].find((b) => sameRow(b) && !lines(b).length) || null;
+    }
+  }
+  if (!toggle) toggle = label;
+  if (toggle.getAttribute("aria-expanded") === "true") return "OPEN";
+  const what = [toggle.getAttribute("aria-label"), toggle.getAttribute("title"),
+                ...lines(toggle).filter((x) => !/\d.*(重設|重置|重设|resets?)/i.test(x))].filter(Boolean).join(" ").slice(0, 200);
+  if (NEVER.test(what)) return "MISS:安全限制：不點「" + what.slice(0, 30) + "」";
+  const r = toggle.getBoundingClientRect();
+  const o = { bubbles: true, cancelable: true, composed: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0 };
+  try { toggle.dispatchEvent(new PointerEvent("pointerdown", { ...o, pointerType: "mouse", isPrimary: true })); } catch (e) { /* ignore */ }
+  toggle.dispatchEvent(new MouseEvent("mousedown", o));
+  try { toggle.dispatchEvent(new PointerEvent("pointerup", { ...o, pointerType: "mouse", isPrimary: true })); } catch (e) { /* ignore */ }
+  toggle.dispatchEvent(new MouseEvent("mouseup", o));
+  toggle.click();
+  return "OK:<" + toggle.tagName.toLowerCase() + "> " + (toggle.getAttribute("aria-label") || lines(toggle)[0] || "").slice(0, 20);
+}

@@ -131,6 +131,22 @@ class ApiBlockTests(unittest.TestCase):
         self.assertEqual(res.notes[0], "⚠ 照目前的速度，您的額度星期六上午就會用完，撐不到星期一重設。")
         self.assertIn("zz_test", res.raw["page_text"])  # 不認得的代號：按「詳細」看得到
 
+    def test_claude_week_detail_from_page(self):
+        # 設定頁「本週」展開的細項接在 API 的每週那一列後面；API 自己有一列的（每週（Cowork））不重複
+        block = ("【用量 API】\nClaude Pro\n百分比｜每週（所有模型）｜17｜\n百分比｜每週（Cowork）｜1｜\n【/用量 API】")
+        res = web_reader.result_from_text("Claude 訂閱", "u", "https://claude.ai/new", block,
+                                          web_reader.LOGIN_HINT_EXTENSION)
+        res.raw["extra_text"] = ("本週\n最高 2 倍\n星期一上午9:00 重設\n目前：第 3 天（共 7 天）\n17%\n"
+                                 "Claude Code\n8%\n對話\n8%\nCowork\n1%")
+        web_reader.apply_site_parser(res, "claude")
+        web_reader.apply_page_extras(res, "claude")
+        web_reader.apply_page_extras(res, "claude")  # 讀兩次也不重複
+        self.assertEqual([(m.label, m.value) for m in res.metrics if m.label != "方案"],
+                         [("每週（所有模型，已使用）", "17%"), ("　└ Claude Code", "8%"), ("　└ 對話", "8%"),
+                          ("每週（Cowork，已使用）", "1%")])
+        week = next(m for m in res.metrics if m.label.startswith("每週（所有模型"))
+        self.assertEqual(week.hint.count("節日加碼 最高 2 倍"), 1)
+
     def test_claude_holiday_bonus_from_page(self):
         # 節日活動期間：設定頁另有「歲末使用量 可用 2 倍久」，API 讀到時也補在卡片上（只加一次）
         block = ("【用量 API】\nClaude Pro\n百分比｜5 小時工作階段｜15｜2026-12-23T01:50:00Z\n【/用量 API】")
@@ -393,6 +409,20 @@ CLAUDE_PAGE = ("<html><head><title>Claude</title></head><body><h1>claude-page</h
                + "".join(f"<div>{line}</div>" for line in CLAUDE_SETTINGS_TEXT.splitlines()) + "</body></html>")
 
 
+# 「本週」可以展開的設定頁：整列是一個展開按鈕（文字裡有「重設」時間），點了才出現 Claude Code／對話／Cowork；
+# 旁邊的「免費重設」按鈕絕對不能被點到
+CLAUDE_WEEK_PAGE = """<html><head><title>Claude</title></head><body>
+<div>您的使用量</div><div>Pro</div>
+<div>目前工作階段</div><div>2 倍</div><div>於 下午3:30 重設</div><div>19%</div>
+<div role="button" aria-expanded="false" id="wk" onclick="this.setAttribute('aria-expanded', this.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
+  document.getElementById('detail').style.display = this.getAttribute('aria-expanded') === 'true' ? 'block' : 'none'">
+  <div>本週</div><div>最高 2 倍</div><div>星期一上午9:00 重設</div><div>17%</div></div>
+<div id="detail" style="display:none"><div>Claude Code</div><div>8%</div><div>對話</div><div>8%</div><div>Cowork</div><div>1%</div></div>
+<div>上限重設次數</div><div>完整重設</div><div>於 12月25日 下午3:59 [GMT+8] 到期</div>
+<button onclick="document.body.insertAdjacentHTML('beforeend', '<div>CLICKED</div>')">免費重設</button>
+</body></html>"""
+
+
 class UsageApiHandler(BaseHTTPRequestHandler):
     logged_in = True
 
@@ -411,6 +441,8 @@ class UsageApiHandler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path in ("/claude-page", "/settings/usage"):
             return self._send(200, CLAUDE_PAGE, "text/html")
+        if u.path == "/claude-week":
+            return self._send(200, CLAUDE_WEEK_PAGE, "text/html")
         if u.path == "/claude-no-dialog":  # 網址的 #settings/usage 沒有打開設定視窗
             return self._send(200, PAGE.format(t="claude-no-dialog"), "text/html")
         if u.path in ("/chatgpt-page", "/muse_code-page", "/jimeng-page", "/kling-page"):
@@ -516,6 +548,20 @@ class RealUsageApiTests(unittest.TestCase):
         web_reader.apply_site_parser(res, "claude")
         web_reader.apply_page_extras(res, "claude")
         self.assertIn("Claude Duet 額度（已使用）", [m.label for m in res.metrics if "$" in m.value])
+
+    def test_claude_week_detail_expand(self):
+        """展開「本週」讀到依產品分開的用量；整列文字有「重設」時間也點得到展開，「免費重設」按鈕絕不點。"""
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        res = self._read(True, only=[("claude", "Claude 訂閱", "/claude-week#settings/usage")])["claude"]
+        log = res.raw.get("click_log", "")
+        self.assertIn("展開了本週明細", log)
+        self.assertNotIn("CLICKED", res.raw.get("extra_text", ""))
+        web_reader.apply_site_parser(res, "claude")
+        web_reader.apply_page_extras(res, "claude")
+        rows = [(m.label, m.value) for m in res.metrics]
+        k = next(i for i, (lb, _) in enumerate(rows) if lb.startswith("每週（所有模型"))
+        self.assertEqual(rows[k + 1:k + 4], [("　└ Claude Code", "8%"), ("　└ 對話", "8%"), ("　└ Cowork", "1%")])
+        self.assertIn("節日加碼 最高 2 倍", res.metrics[k].hint)
 
     def test_usage_apis(self):
         sys.path.insert(0, str(Path(__file__).resolve().parent))

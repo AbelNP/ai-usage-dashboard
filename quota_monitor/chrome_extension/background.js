@@ -380,9 +380,32 @@ async function readSite(site, rules, job) {
               release();
             }
           }
+          // 展開「本週」看依產品分開的用量（Claude Code／對話／Cowork）：只點展開，已經展開就不點（點了會收起來）
+          let expandLog = "";
+          const ex = S.usage.page.expand;
+          if (ex && pageText && !(job && job.cancelled) && !new RegExp(ex.skip, "i").test(pageText)) {
+            let r = "";
+            try {
+              const rs = await chrome.scripting.executeScript({ target: { tabId: tab.id }, args: [ex.text, NEVER_CLICK], func: expandInPage });
+              r = String((rs[0] && rs[0].result) || "MISS:");
+            } catch (e) { r = "MISS:" + String((e && e.message) || e).slice(0, 40); }
+            if (r.startsWith("OK")) {
+              let got = false;
+              for (let k = 0; k < 4 && !got; k++) {
+                await sleep(800);
+                let p = null;
+                try { p = await grab(tab.id); } catch (e) { p = null; }
+                if (p && new RegExp(ex.skip, "i").test(p.text || "")) { pageText = p.text; got = true; }
+              }
+              expandLog = got ? "；展開了本週明細" : "；本週點了但沒看到明細［" + r.slice(3, 40) + "］";
+            } else if (r !== "OPEN") {
+              expandLog = "；本週明細沒有展開（" + r.replace(/^MISS:/, "").slice(0, 40) + "）";
+            }
+          }
           pageLog = !pageText ? "；" + how + "設定頁文字沒有出現（只顯示 API 的資料）"
             : complete ? "；" + how + "另外讀到設定頁文字"
             : "；" + how + "設定頁只讀到上半部（下面的 Duet 金額、免費重設可能沒有）";
+          pageLog += expandLog;
         }
         let info = {};
         try { info = await chrome.tabs.get(tab.id); } catch (e) { /* 分頁已關閉 */ }
