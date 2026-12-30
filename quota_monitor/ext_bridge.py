@@ -56,16 +56,16 @@ MAX_BODY = 4 * 1024 * 1024
 
 PAIR_FILE = "pair.json"
 UNPAIRED = ("擴充功能沒有配對碼（可能是舊版，或不是從本程式指定的資料夾載入）：請到 chrome://extensions，"
-            "在「AI Usage Dashboard 連接器」按 ⟳ 重新載入；還是不行，請在「網頁額度」分頁按「🧩 安裝擴充功能」，"
+            "在「AI Usage Dashboard 連接器」按 ⟳ 重新載入；還是不行，請在「網頁額度」分頁按「⋯ 工具」→「🧩 安裝擴充功能」，"
             "照步驟重新安裝。")
-PAIR_MISMATCH = ("擴充功能的配對碼和本程式不符：請在「網頁額度」分頁按「🧩 安裝擴充功能」，"
+PAIR_MISMATCH = ("擴充功能的配對碼和本程式不符：請在「網頁額度」分頁按「⋯ 工具」→「🧩 安裝擴充功能」，"
                  "再到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。")
 
 EXT_BUSY = ("擴充功能正在處理另一次讀取（可能是 aiud、視窗版，或上一次還沒結束的讀取）。"
             "請等它讀完再按「讀取」；上一次的程式已經關掉的話，約 10 秒後擴充功能會自己停下來。")
 
 NO_EXTENSION = ("沒有收到擴充功能的回應。請確認：① 已在平常的瀏覽器安裝並啟用「AI Usage Dashboard 連接器」"
-                "（網頁額度分頁的「🧩 安裝擴充功能」）；② 設定中選的瀏覽器就是裝了擴充功能的那一個；"
+                "（網頁額度分頁的「⋯ 工具」→「🧩 安裝擴充功能」）；② 設定中選的瀏覽器就是裝了擴充功能的那一個；"
                 "③ 上一次的讀取已經結束。")
 
 
@@ -415,6 +415,11 @@ class Bridge:
         ws = self._ws
         return bool(ws and not ws.closed)
 
+    def connected_version(self) -> str:
+        """常駐連線的擴充功能版本（沒有連線時是空字串）。"""
+        ws = self._ws
+        return ws.version if ws and not ws.closed else ""
+
     def wait_connected(self, timeout: float) -> bool:
         end = time.monotonic() + timeout
         while time.monotonic() < end:
@@ -735,7 +740,7 @@ class _Handler(BaseHTTPRequestHandler):
 setTimeout(function () {{
   if (!document.documentElement.dataset.aiqmExtension) {{
     document.getElementById("status").textContent =
-      "沒有偵測到擴充功能。請在 AI Usage Dashboard的「網頁額度」分頁按「🧩 安裝擴充功能」，照步驟安裝到這個瀏覽器。";
+      "沒有偵測到擴充功能。請在 AI Usage Dashboard的「網頁額度」分頁按「⋯ 工具」→「🧩 安裝擴充功能」，照步驟安裝到這個瀏覽器。";
   }}
 }}, 4000);
 </script></body></html>"""

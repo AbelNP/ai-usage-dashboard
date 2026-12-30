@@ -63,9 +63,9 @@ async function jobProblem(job) {
     return "工作內容不正確";
   }
   const secret = await loadPair();
-  if (!secret) return "擴充功能沒有配對碼：請在 AI Usage Dashboard 的「網頁額度」分頁按「🧩 安裝擴充功能」，再到擴充功能頁按 ⟳ 重新載入";
+  if (!secret) return "擴充功能沒有配對碼：請在 AI Usage Dashboard 的「網頁額度」分頁按「⋯ 工具」→「🧩 安裝擴充功能」，再到擴充功能頁按 ⟳ 重新載入";
   if (!sameText(job.sig, await hmacHex(secret, "job|" + job.token + "|" + job.base))) {
-    return "配對碼不符，已拒絕這次讀取（請在 AI Usage Dashboard 按「🧩 安裝擴充功能」，再到擴充功能頁按 ⟳ 重新載入）";
+    return "配對碼不符，已拒絕這次讀取（請在 AI Usage Dashboard 按「⋯ 工具」→「🧩 安裝擴充功能」，再到擴充功能頁按 ⟳ 重新載入）";
   }
   return "";
 }

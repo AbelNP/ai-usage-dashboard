@@ -99,7 +99,7 @@ def diagnose(res: ProviderResult, key: str, rules: dict, mode: str = "extension"
     rv = raw.get("rules_version")
     if rv is not None:
         detail += f"（網站規則第 {rv} 版）"
-    return out("selector", "網站可能改版了：先按上方「🛠 網站規則」→「檢查更新」，再按「讀取」。"
+    return out("selector", "網站可能改版了：先按上方「⋯ 工具」→「🛠 網站規則」→「檢查更新」，再按「讀取」。"
                            "還是不行，按「詳細」把讀到的頁面文字回報給開發者（記得先刪掉名字、email）。", detail)
 
 

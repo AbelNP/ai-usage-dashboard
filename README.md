@@ -12,7 +12,7 @@ A Windows desktop app (Python + tkinter) that shows how much of your AI subscrip
 
 1. Download `AIUsageDashboard.exe` from [Releases](https://github.com/AbelNP/ai-usage-dashboard/releases/latest) (no Python needed) and run it.
    The exe is not code-signed, so Windows SmartScreen may say "Windows protected your PC": choose *More info → Run anyway*.
-2. The built-in help (❓) opens on first launch. On the **📊 web quota** tab, click **🧩 Install extension**, then in Chrome open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and select the folder the dialog shows.
+2. The built-in help (❓) opens on first launch. On the **📊 web quota** tab, click **⋯ Tools → 🧩 Install extension**, then in Chrome open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and select the folder the dialog shows.
 3. Sign in to the AI sites you use in that same Chrome, then click **▶ Read all**. The first time, the app explains what it reads and asks you to agree.
 4. Optional: enter DeepSeek, TypeSafe or Poe API keys under **⚙ Settings** to see API credits.
 
@@ -29,7 +29,10 @@ To run from source instead, see [Run from source](#run-from-source).
   - **Higgsfield special offers** from the gift menu, with days left.
   - **⏰ Deadline alerts**: anything expiring within 3 days turns red, within 7 days orange, and a banner lists the most urgent items.
 - **Overview strip** – one cell per service at the top (quota left, reset time), in recommended order; click a cell to jump to its card. The number of card columns follows the window width.
-- **⏹ Stop / ↻ Retry failed** – while reading, the status bar shows progress ("3 of 14 done, 1 failed") and which sites are still loading. You can stop at any time, and afterwards re-read only the sites that failed.
+- **⏹ Stop reading / ↻ Retry failed** – while reading, **Read all** turns into **Stop reading (3/14)** and the status bar shows which sites are still loading. You can stop at any time (Esc), and afterwards re-read only the sites that failed.
+- **Extension status** – the right end of the web toolbar shows whether the browser extension is connected, missing, or needs a reload; click it for the install steps.
+- **Remaining first** – the overview strip and the cards both show quota *left*; the used share is on the line below.
+- **Shortcuts** – F5 reads the current tab, Esc stops reading, Ctrl+, opens Settings.
 - **☑ Choose items** – pick which services appear; hidden ones are skipped by **Read all**. Services are grouped by use (chat assistants, search and research, AI agents, coding, video / image creation).
 - **🏆 Which one should I use?** – ranks every service by remaining quota and time to reset (use what resets soon first, save what is almost empty) and suggests a daily budget.
 - **API credits** – DeepSeek account balance; TypeSafe (Jev) API key check and model list; Poe point balance and recent point usage.
@@ -38,7 +41,7 @@ To run from source instead, see [Run from source](#run-from-source).
 - **Source and freshness on every card** – where the numbers came from (site API or page text), how reliable they are (high / medium / low) and when they were read. If a read fails, the last good numbers stay on the card, marked as stale.
 - **Health lights and diagnosis** – each card has a light (green OK, yellow stale or low-confidence, red failed, grey not read yet), and the status bar counts them. When a read fails, the card says which kind of problem it is and how to fix it:
   🔐 not signed in, 🤖 blocked by a bot check (Cloudflare / CAPTCHA), 🧩 page loaded but no usage found (the site probably changed), ⏳ page did not load.
-- **Hot-patchable site rules** – what to wait for, which menus to open and how to recognise login and bot-check pages live in a versioned file, `chrome_extension/site_rules.json`. When a site changes, **🛠 Site rules → Check for updates** downloads the latest rules from this repository, without updating the app or reloading the extension.
+- **Hot-patchable site rules** – what to wait for, which menus to open and how to recognise login and bot-check pages live in a versioned file, `chrome_extension/site_rules.json`. When a site changes, **⋯ Tools → 🛠 Site rules → Check for updates** downloads the latest rules from this repository, without updating the app or reloading the extension.
 - **New-version notice** – at start-up (at most once a day) the app checks this repository for a newer release and shows a green **⬆ New version** button. It never downloads or installs anything; turn it off under ⚙ Settings → General.
 - **Command line** – `aiud.exe` gives the same data in a terminal or to Claude Code (see [below](#command-line-version-aiud)).
 
@@ -50,7 +53,7 @@ None of these services offers an official API for subscription quotas, so the ap
 
 Since Chrome 136, [external programs can no longer control your normal Chrome profile](https://developer.chrome.com/blog/remote-debugging-port), so the app ships a small Manifest V3 extension (`quota_monitor/chrome_extension/`) that does the reading inside the browser.
 
-1. On the web quota tab, click **🧩 Install extension**. The app copies the extension to `%LOCALAPPDATA%\AIQuotaMonitor\chrome-extension`.
+1. On the web quota tab, click **⋯ Tools → 🧩 Install extension**. The app copies the extension to `%LOCALAPPDATA%\AIQuotaMonitor\chrome-extension`.
 2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and select that folder.
 3. Click **Read**. The app runs a tiny server on `127.0.0.1` (ports 47821–47823). The extension keeps a WebSocket connection to it, so a read starts silently without opening a tab or bringing Chrome to the front; if the extension is not connected yet, the app opens a trigger page instead. The extension reads three usage pages at a time in background tabs, sends the visible text back to the app with a heartbeat every 10 seconds, and closes the tabs.
 
@@ -153,7 +156,7 @@ Under **Settings → Web reading → Reading method**, choose the dedicated prof
 | Poe | API key (poe.com/api/keys, or env `POE_API_KEY`) | Point balance; points used today and in the last 30 days. Only `/usage/current_balance` and `/usage/points_history` are called, so no points are spent. |
 | TypeSafe (Jev) | API key (typesafe.ai console, or env `TYPESAFE_API_KEY`) | Key validity and available models; rate-limit usage when the response includes rate-limit headers. TypeSafe has no balance API. Only `GET /v1/models` is called, so no credits are spent. |
 
-API quotas can refresh automatically every 5 / 15 / 30 / 60 minutes.
+On the **API quota** tab you can refresh API credits or set them to refresh automatically every 5 / 15 / 30 / 60 minutes. Each API in Settings has a **🔌 Test connection** button that checks the key before you save it.
 
 ![API tab (test data)](docs/screenshot.png)
 
@@ -182,12 +185,12 @@ API quotas can refresh automatically every 5 / 15 / 30 / 60 minutes.
 |---|---|
 | "Windows protected your PC" on first run | The exe is not code-signed. Choose *More info → Run anyway*. You can check the file against `SHA256SUMS.txt` or with `gh attestation verify` first (see [Run from source](#run-from-source)). |
 | "No response from the extension" | Make sure Chrome is open, the extension is enabled in `chrome://extensions`, and Settings → Web reading uses the browser you installed it in. With several Chrome profiles, use the one that has the extension. |
-| "The extension has no pairing key" / "pairing key does not match" | Click **🧩 Install extension** again, then **⟳ Reload** the extension in `chrome://extensions`. This happens when the extension was loaded from another folder or the app's data folder was deleted. |
+| "The extension has no pairing key" / "pairing key does not match" | Click **⋯ Tools → 🧩 Install extension** again, then **⟳ Reload** the extension in `chrome://extensions`. This happens when the extension was loaded from another folder or the app's data folder was deleted. |
 | "The extension is busy" | Another read (the app, `aiud`, or an earlier read) is still running. Wait for it to finish; if that program was closed, the extension stops by itself within about 10 seconds. |
 | "The extension is out of date" | **⟳ Reload** it in `chrome://extensions`. |
 | 🔐 Not signed in | Click **🔑 Log in** on the card, sign in in Chrome, then read again. |
 | 🤖 Bot check | Open the site in Chrome, complete the check, wait a few minutes and read again. |
-| 🧩 Page loaded but no usage found | The site probably changed. Click **🛠 Site rules → Check for updates** and read again. |
+| 🧩 Page loaded but no usage found | The site probably changed. Click **⋯ Tools → 🛠 Site rules → Check for updates** and read again. |
 | A "started debugging this browser" bar appears | Expected for a few seconds when a Google menu needs a real click. Do not click *Cancel*. |
 | Chrome warns about developer-mode extensions at start-up | Choose to keep the extension. |
 | Nothing connects at all | The app listens on `127.0.0.1` ports 47821–47823. Another program using all three, or security software blocking local connections, stops the extension from reaching the app. |

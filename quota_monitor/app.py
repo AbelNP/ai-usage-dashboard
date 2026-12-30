@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -42,6 +43,57 @@ REFRESH_CHOICES = {"關閉": 0, "5 分鐘": 5, "15 分鐘": 15, "30 分鐘": 30,
 
 def pick_font() -> str:
     return "Microsoft JhengHei UI" if sys.platform == "win32" else "TkDefaultFont"
+
+
+def pct_text(x: float) -> str:
+    """0.004 → 「<1%」（還沒用完／還有一點，不要四捨五入成 0% 或 100%）。"""
+    if 0 < x < 0.005:
+        return "<1%"
+    if 0.995 < x < 1:
+        return ">99%"
+    return f"{x * 100:.0f}%"
+
+
+_PCT_VALUE_RE = re.compile(r"^(?:已使用|剩餘?)?\s*\d+(?:\.\d+)?\s*%$")
+_USED_TAG_RE = re.compile(r"\s*（(?:已使用|剩餘)）")
+
+
+def remaining_view(m: Metric) -> tuple[str, str, str, float | None]:
+    """卡片上一列要顯示的（標籤, 數值, 說明, 剩餘比例）。
+
+    和總覽列一致：有比例的上限一律以「剩餘」為主（進度條越長＝剩越多），已使用寫在說明裡。
+    資料本身（m.ratio、CLI 的 used_ratio）不變，只有畫面換算。"""
+    if m.ratio is None:
+        return m.label, m.value, m.hint, None
+    used = max(0.0, min(1.0, (1 - m.ratio) if m.higher_is_better else m.ratio))
+    left = 1 - used
+    label = _USED_TAG_RE.sub("", m.label).rstrip() or m.label
+    if not m.value or _PCT_VALUE_RE.match(m.value.strip()):
+        value, extra = f"剩 {pct_text(left)}", f"已用 {pct_text(used)}"
+    else:  # 金額、點數（「US$10.25 / US$500」「剩 100 / 300 點」）：原文保留，比例寫在說明
+        value, extra = m.value, (f"已用 {pct_text(used)}" if m.value.lstrip().startswith("剩") else f"剩 {pct_text(left)}")
+    hint = f"{extra}；{m.hint}" if m.hint else extra
+    return label, value, hint, left
+
+
+_REDACT = [
+    (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "<email>"),
+    (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I), "<id>"),
+    (re.compile(r"(?<![\w-])[A-Za-z0-9_\-]{24,}(?![\w-])"), "<長字串>"),
+    (re.compile(r"(?<!\d)\d{9,}(?!\d)"), "<數字>"),
+    (re.compile(r"((?:token|key|secret|session|sid|auth)[\w-]*=)[^&\s]+", re.I), r"\1<略>"),
+]
+
+
+def redact(text: str) -> str:
+    """回報用：遮掉 email、長 ID／token、長數字（帳號、電話）。名字、對話標題程式認不出來，要自己看一下。"""
+    for pat, rep in _REDACT:
+        text = pat.sub(rep, text)
+    return text
+
+
+def close_on_escape(win) -> None:
+    win.bind("<Escape>", lambda _e: win.destroy())
 
 
 def enable_hi_dpi() -> None:
@@ -92,9 +144,11 @@ class Tooltip:
 class ProviderCard(ttk.Frame):
     def __init__(self, master, key: str, on_refresh, font: str, name: str | None = None,
                  color: str | None = None, extra_buttons=(), refresh_text: str = "⟳",
-                 is_web: bool = False):
+                 is_web: bool = False, actions: dict | None = None):
         super().__init__(master, style="Card.TFrame", padding=10)
         self.key = key
+        self.on_refresh = on_refresh
+        self.actions = actions or {}  # 診斷旁的修復按鈕要做的事：login、open、rules、ext
         self.font = font
         self.result: ProviderResult | None = None
         self.disabled = False  # 顯示「已停用」中：重新啟用時要換回正常的樣子
@@ -230,6 +284,13 @@ class ProviderCard(ttk.Frame):
             ttk.Label(self.body, text=tip, style="Fix.TLabel", wraplength=320, justify="left",
                       padding=(6, 3)).grid(row=row, column=0, columnspan=2, sticky="ew", pady=(0, 4))
             row += 1
+            fixes = self._fix_buttons(diag["kind"])
+            if fixes:
+                box = ttk.Frame(self.body, style="Inner.TFrame")
+                box.grid(row=row, column=0, columnspan=2, sticky="w", pady=(0, 6))
+                for text, cmd in fixes:
+                    ttk.Button(box, text=text, command=cmd).pack(side="left", padx=(0, 6))
+                row += 1
             if diag["kind"] == "login":  # 已經在診斷裡說了，不再重複「尚未登入…」
                 errors = [e for e in errors if not e.startswith("尚未登入")]
         for m in res.metrics:
@@ -246,6 +307,32 @@ class ProviderCard(ttk.Frame):
         self.footer.configure(text="\n".join("ℹ\u00a0" + n for n in notes))
         self.time_label.configure(text="")  # 更新時間已經寫在最下面的來源列
         self.refresh_age()
+
+    def flash(self, ms: int = 1500) -> None:
+        """外框亮藍色一下（從總覽列跳過來時，4 欄的卡片裡一眼看出是哪一張）。"""
+        for f in getattr(self, "_flash_edges", []):
+            f.destroy()
+        edges = [dict(relx=0, rely=0, relwidth=1, height=3), dict(relx=0, rely=1, relwidth=1, height=3, anchor="sw"),
+                 dict(relx=0, rely=0, relheight=1, width=3), dict(relx=1, rely=0, relheight=1, width=3, anchor="ne")]
+        self._flash_edges = []
+        for e in edges:
+            f = tk.Frame(self, bg="#1A73E8")
+            f.place(**e)
+            self._flash_edges.append(f)
+        self.after(ms, lambda: [f.destroy() for f in self._flash_edges])
+
+    def _fix_buttons(self, kind: str) -> list:
+        """診斷下方的修復按鈕（有文字，不用去猜右上角的小圖示）。"""
+        a = self.actions
+        reread = ("⟳ 重新讀取", lambda: self.on_refresh(self.key))
+        table = {
+            "login": [("🔑 開啟登入頁", a.get("login")), reread],
+            "bot": [("🌐 開啟網站完成驗證", a.get("open")), reread],
+            "selector": [("🛠 檢查規則更新", a.get("rules")), ("⋯ 查看詳細", self.show_details)],
+            "load": [reread, ("⋯ 查看詳細", self.show_details)],
+            "ext_old": [("🧩 擴充功能說明", a.get("ext")), reread],
+        }
+        return [(t, c) for t, c in table.get(kind, []) if c]
 
     def refresh_age(self) -> None:
         """更新「最後更新：幾分鐘前」和 Live／Stale（每分鐘呼叫一次）。"""
@@ -278,13 +365,14 @@ class ProviderCard(ttk.Frame):
 
     def _add_donut(self, row: int, m: Metric) -> int:
         """用量分配：甜甜圈圖＋圖例。m.ratio 有值時，圖中間是總共已使用，灰色是未使用。"""
-        ttk.Label(self.body, text=m.label, style="Card.TLabel", wraplength=250, justify="left").grid(
+        label, value, hint, left = remaining_view(m)
+        ttk.Label(self.body, text=label, style="Card.TLabel", wraplength=250, justify="left").grid(
             row=row, column=0, sticky="w", pady=(4, 2))
-        if m.value:
-            ttk.Label(self.body, text=m.value, style="Value.TLabel").grid(row=row, column=1, sticky="e", pady=(4, 2))
+        if value:
+            ttk.Label(self.body, text=value, style="Value.TLabel").grid(row=row, column=1, sticky="e", pady=(4, 2))
         row += 1
-        if m.ratio is not None:  # 總共已使用：和其他上限一樣顯示一條進度條
-            row = self._add_bar(row, m)
+        if left is not None:  # 和其他上限一樣顯示一條「剩餘」進度條；圓餅圖是已使用怎麼分配
+            row = self._add_bar(row, left)  # 已使用寫在圓餅圖中間
         box = ttk.Frame(self.body, style="Inner.TFrame")
         box.grid(row=row, column=0, columnspan=2, sticky="w", pady=(0, 6))
         size, hole = 92, 26
@@ -306,7 +394,7 @@ class ProviderCard(ttk.Frame):
                              outline="#FFFFFF", width=1, style="pieslice")
             start += extent
         c.create_oval(hole, hole, size - hole, size - hole, fill="#FFFFFF", outline="")
-        center = m.value or "分配"
+        center = ("已用\n" + m.value) if m.ratio is not None and m.value else (m.value or "分配")
         c.create_text(size / 2, size / 2, text=center, font=(self.font, 10, "bold"), fill="#202124")
         for name, v, color in items:
             line = ttk.Frame(legend, style="Inner.TFrame")
@@ -315,22 +403,18 @@ class ProviderCard(ttk.Frame):
             ttk.Label(line, text=f"{name}  {v:g}%", style="Card.TLabel").pack(side="left", padx=(2, 0))
         return row + 1
 
-    def _add_bar(self, row: int, m: Metric) -> int:
-        # 進度條一律畫「已使用」：網站給的是剩餘比例（higher_is_better）就換算
-        used = (1 - m.ratio) if m.higher_is_better else m.ratio
-        style = ("Red" if used >= 0.9 else "Amber" if used >= 0.7 else "Green") + ".Horizontal.TProgressbar"
-        bar = ttk.Progressbar(self.body, style=style, maximum=1.0, value=max(0.0, min(1.0, used)))
+    def _add_bar(self, row: int, left: float) -> int:
+        # 進度條一律畫「剩餘」（和總覽列同方向、同顏色門檻）：越短越接近上限
+        style = ("Green" if left >= 0.3 else "Amber" if left >= 0.1 else "Red") + ".Horizontal.TProgressbar"
+        bar = ttk.Progressbar(self.body, style=style, maximum=1.0, value=max(0.0, min(1.0, left)))
         bar.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(0, 6))
         return row + 1
 
     def _add_metric(self, row: int, m: Metric) -> int:
         if m.slices:
             return self._add_donut(row, m)
-        if m.higher_is_better and m.ratio is not None:
-            # 網站寫的是「剩餘」（例如 Higgsfield 點數池 74%）：卡片和其他上限一樣顯示「已使用」，剩餘寫在下面
-            left = f"剩 {m.ratio * 100:.0f}%"
-            m = Metric(m.label.replace("（剩餘）", "（已使用）"), f"{(1 - m.ratio) * 100:.0f}%", 1 - m.ratio,
-                       hint=f"{left}；{m.hint}" if m.hint else left, deadline_hours=m.deadline_hours)
+        label, value, hint, left = remaining_view(m)
+        m = Metric(label, value, None, hint=hint, deadline_hours=m.deadline_hours)
         # 數值較長時（例如「12/13 06:08 到期」），標籤換行讓出空間；很長的（「US$10.25 / US$500」）再把字縮小
         long_value = len(m.value) > 12
         wrap = 110 if long_value else 175 if len(m.value) > 8 else 250
@@ -351,8 +435,8 @@ class ProviderCard(ttk.Frame):
         else:
             val.grid(row=row, column=1, sticky="e", pady=2, padx=(12, 0))
         row += 1
-        if m.ratio is not None:
-            row = self._add_bar(row, m)
+        if left is not None:
+            row = self._add_bar(row, left)
         if m.hint:
             note_style = {"urgent": "UrgentNote.TLabel", "soon": "SoonNote.TLabel"}.get(level, "Note.TLabel")
             ttk.Label(self.body, text=m.hint, style=note_style, wraplength=320).grid(
@@ -363,7 +447,10 @@ class ProviderCard(ttk.Frame):
     def show_details(self) -> None:
         win = tk.Toplevel(self)
         win.title(f"{self.name} — 原始資料")
-        win.geometry("720x520")
+        win.geometry("720x560")
+        close_on_escape(win)
+        tools = ttk.Frame(win, padding=(8, 6))
+        tools.pack(side="bottom", fill="x")
         text = tk.Text(win, wrap="none", font=("Consolas", 10))
         ys = ttk.Scrollbar(win, orient="vertical", command=text.yview)
         xs = ttk.Scrollbar(win, orient="horizontal", command=text.xview)
@@ -401,6 +488,20 @@ class ProviderCard(ttk.Frame):
                 parts.append("【原始回應】\n" + self.result.raw_text())
             text.insert("1.0", "\n\n".join(parts))
         text.configure(state="disabled")
+        content = text.get("1.0", "end-1c")
+
+        def copy(value: str, what: str) -> None:
+            win.clipboard_clear()
+            win.clipboard_append(value)
+            done.configure(text=what)
+
+        ttk.Button(tools, text="📋 複製全部", command=lambda: copy(content, "已複製全部內容。")).pack(side="left")
+        ttk.Button(tools, text="🛡 去敏複製（回報用）", command=lambda: copy(
+            redact(content), "已複製：email、長 ID／token、長數字已遮掉；貼出去前請再看一下有沒有名字或對話標題。")).pack(
+            side="left", padx=6)
+        ttk.Button(tools, text="關閉", command=win.destroy).pack(side="right")
+        done = ttk.Label(tools, text="", foreground="#1E8E3E", wraplength=360)
+        done.pack(side="left", padx=6)
 
 
 # ---------------------------------------------------------------- 說明視窗
@@ -411,6 +512,7 @@ class HelpDialog(tk.Toplevel):
         self.title("使用說明")
         self.geometry("760x600")
         self.transient(master)
+        close_on_escape(self)
         nb = ttk.Notebook(self)
         nb.pack(fill="both", expand=True, padx=10, pady=(10, 0))
         tabs = {"general": self._tab(nb, help_text.GENERAL, [], font)}
@@ -458,6 +560,7 @@ class ExtensionDialog(tk.Toplevel):
         self.title("安裝擴充功能")
         self.transient(master)
         self.resizable(False, False)
+        close_on_escape(self)
         self.browser = browser
         name = "Microsoft Edge" if browser == "msedge" else "Google Chrome"
         page = "edge://extensions" if browser == "msedge" else "chrome://extensions"
@@ -489,10 +592,14 @@ class ExtensionDialog(tk.Toplevel):
             ttk.Label(row, text=text, wraplength=500, justify="left").pack(side="left")
             if btn:
                 ttk.Button(row, text=btn, command=cmd).pack(side="right")
-        path = ttk.Entry(f, width=80)
+        prow = ttk.Frame(f)
+        prow.pack(fill="x", pady=(8, 0))
+        ttk.Button(prow, text="📋 複製路徑", command=lambda: self._copy(
+            str(self.ext_dir), "貼到「選取資料夾」視窗上方的位置列後按 Enter，再按「選取資料夾」。")).pack(side="right")
+        path = ttk.Entry(prow, width=70)
         path.insert(0, str(self.ext_dir))
         path.configure(state="readonly")
-        path.pack(fill="x", pady=(8, 0))
+        path.pack(side="left", fill="x", expand=True, padx=(0, 6))
         ttk.Label(f, wraplength=620, justify="left", foreground="#5F6368", text=(
             "瀏覽器啟動時若提示「停用開發人員模式擴充功能」，選擇保留即可。"
             "程式更新後，請到擴充功能頁按一次 ⟳「重新載入」。" + err)).pack(anchor="w", pady=(10, 0))
@@ -510,6 +617,27 @@ class ExtensionDialog(tk.Toplevel):
         bottom = ttk.Frame(f)
         bottom.pack(fill="x", pady=(14, 0))
         ttk.Button(bottom, text="關閉", command=self.destroy).pack(side="right")
+        # 裝好之後這裡會直接變成「已連線」：不用回主畫面按讀取才知道有沒有裝對
+        self.conn = ttk.Label(bottom, text="", font=(font, 10, "bold"), wraplength=520, justify="left")
+        self.conn.pack(side="left")
+        self.bridge = getattr(master, "bridge", None)
+        self._watch()
+
+    def _watch(self) -> None:
+        if not self.winfo_exists() or self.bridge is None:
+            return
+        have, want = self.bridge.connected_version(), ext_bridge.extension_version()
+        if self.bridge.connected() and have and have != want:
+            self.conn.configure(text=f"🟠 已連線，但擴充功能是舊版（v{have}）：請在擴充功能頁按 ⟳ 重新載入（新版 v{want}）",
+                                foreground="#B06000")
+        elif self.bridge.connected():
+            self.conn.configure(text=f"✅ 已成功連線（v{have or want}）！可以關閉這個視窗開始讀取。", foreground="#1E8E3E")
+        elif self.bridge.pair_problem:
+            self.conn.configure(text="🔴 " + self.bridge.pair_problem, foreground="#D93025")
+        else:
+            self.conn.configure(text="⏳ 等待擴充功能連線…（裝好、啟用後幾秒內會變成「已連線」；瀏覽器要開著）",
+                                foreground="#5F6368")
+        self.after(1000, self._watch)
 
     @staticmethod
     def permission_text() -> str:
@@ -529,10 +657,10 @@ class ExtensionDialog(tk.Toplevel):
             "其他程式或擴充功能不能冒充。"
         )
 
-    def _copy(self, text: str) -> None:
+    def _copy(self, text: str, how: str = "請貼到瀏覽器的網址列後按 Enter。") -> None:
         self.clipboard_clear()
         self.clipboard_append(text)
-        messagebox.showinfo("已複製", f"已複製 {text}\n請貼到瀏覽器的網址列後按 Enter。", parent=self)
+        messagebox.showinfo("已複製", f"已複製 {text}\n{how}", parent=self)
 
     def _open_folder(self) -> None:
         try:
@@ -557,6 +685,7 @@ class RankingDialog(tk.Toplevel):
         super().__init__(master)
         self.title("建議用哪家")
         self.transient(master)
+        close_on_escape(self)
         self.geometry("1060x520")
         ttk.Label(self, text="🏆 現在建議用哪家", font=(font, 14, "bold")).pack(anchor="w", padx=14, pady=(12, 2))
         ttk.Label(self, wraplength=1020, justify="left", text=(
@@ -601,6 +730,7 @@ class SettingsDialog(tk.Toplevel):
         self.title("設定")
         self.transient(master)
         self.resizable(False, False)
+        close_on_escape(self)
         self.settings = settings
         self.on_save = on_save
         self.vars: dict[str, dict[str, tk.Variable]] = {}
@@ -642,8 +772,48 @@ class SettingsDialog(tk.Toplevel):
             if secret:
                 self.secret_entries.append(e)
             row += 2
+        test = ttk.Frame(f)
+        test.grid(row=row, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        result = ttk.Label(test, text="", wraplength=420, justify="left")
+        btn = ttk.Button(test, text="🔌 測試連線", command=lambda: self._test_key(key, v, btn, result))
+        btn.pack(side="left")
+        result.pack(side="left", padx=(8, 0))
+        Tooltip(btn, "用上面的金鑰查一次（不用先儲存）；只連到這家的官方 API。")
         self.vars[key] = v
         return f
+
+    def _test_key(self, key: str, v: dict, btn, result) -> None:
+        """不用儲存、關掉設定視窗，就知道金鑰能不能用。"""
+        value = v["api_key"].get().strip()
+        if not value:
+            result.configure(text="請先貼上金鑰。", foreground="#D93025")
+            return
+        if bad_key(value):
+            result.configure(text="金鑰裡有空白或換行，請重新貼上。", foreground="#D93025")
+            return
+        btn.configure(state="disabled")
+        result.configure(text="測試中…", foreground="#5F6368")
+        settings = dict(self.settings["providers"][key])
+
+        def work():
+            try:
+                res = PROVIDERS[key].fetch(settings, {"api_key": value})
+            except Exception as exc:  # noqa: BLE001
+                res = ProviderResult(BRAND[key][0], errors=[describe_error(exc)])
+
+            def show():
+                if not result.winfo_exists():
+                    return
+                btn.configure(state="normal")
+                if res.errors:
+                    result.configure(text="✖ " + res.errors[0], foreground="#D93025")
+                elif res.metrics:
+                    m = res.metrics[0]
+                    result.configure(text=f"✔ 金鑰有效：{m.label} {m.value}", foreground="#1E8E3E")
+                else:
+                    result.configure(text="✔ 金鑰有效（沒有讀到餘額）", foreground="#1E8E3E")
+            self.after(0, show)
+        threading.Thread(target=work, daemon=True).start()
 
     BROWSERS = {"Google Chrome": "chrome", "Microsoft Edge": "msedge"}
     MODES = {"平常的瀏覽器＋擴充功能（沿用登入，建議）": "extension",
@@ -693,7 +863,7 @@ class SettingsDialog(tk.Toplevel):
             ttk.Checkbutton(tab, text=f"整組選取（{len(keys)}）", variable=group_var,
                             command=toggle_group).grid(row=0, column=0, sticky="w", pady=(0, 4))
             ttk.Label(tab, text="網址").grid(row=0, column=1, sticky="w", pady=(0, 4))
-            ttk.Label(tab, text="方案（空白＝自動偵測）").grid(row=0, column=2, sticky="w", padx=(6, 0), pady=(0, 4))
+            ttk.Label(tab, text="方案（空白＝自動偵測）").grid(row=0, column=3, sticky="w", padx=(6, 0), pady=(0, 4))
             for r, key in enumerate(keys, start=1):
                 site = web_reader.DEFAULT_SITES[key]
                 ss = web["sites"].get(key, {})
@@ -702,8 +872,12 @@ class SettingsDialog(tk.Toplevel):
                     row=r, column=0, sticky="w", padx=(0, 8), pady=2)
                 url = tk.StringVar(value=ss.get("url") or site["url"])
                 ttk.Entry(tab, textvariable=url, width=46).grid(row=r, column=1, sticky="w", pady=2)
+                reset = ttk.Button(tab, text="↺", width=2, style="Icon.TButton",
+                                   command=lambda u=url, d=site["url"]: u.set(d))
+                reset.grid(row=r, column=2, sticky="w", padx=(2, 0), pady=2)
+                Tooltip(reset, "還原預設網址：" + site["url"])
                 plan = tk.StringVar(value=ss.get("plan", ""))
-                ttk.Entry(tab, textvariable=plan, width=20).grid(row=r, column=2, sticky="w", padx=(6, 0), pady=2)
+                ttk.Entry(tab, textvariable=plan, width=20).grid(row=r, column=3, sticky="w", padx=(6, 0), pady=2)
                 self.web_vars[key] = (en, url, plan)
                 members.append(en)
             sync_group()
@@ -904,15 +1078,6 @@ class App(tk.Tk):
         self.links_btn = ttk.Button(top, text="🌐 用量頁面", command=self._show_links_menu)
         self.links_btn.pack(side="right", padx=(0, 6))
         self.links_menu = self._build_links_menu()
-        self.api_btn = ttk.Button(top, text="⟳ 更新 API 額度", command=self.refresh_all)
-        self.api_btn.pack(side="right", padx=6)
-        self.refresh_var = tk.StringVar(value=self._refresh_label())
-        cb = ttk.Combobox(top, textvariable=self.refresh_var, values=list(REFRESH_CHOICES),
-                          state="readonly", width=8)
-        cb.pack(side="right", padx=(4, 12))
-        cb.bind("<<ComboboxSelected>>", self._on_refresh_choice)
-        ttk.Label(top, text="API 自動更新：", style="Top.TLabel").pack(side="right")
-
 
         self.statusbar = ttk.Label(self, text="", style="Status.TLabel", padding=(14, 4))
         self.statusbar.pack(fill="x", side="bottom")
@@ -939,8 +1104,23 @@ class App(tk.Tk):
             except OSError:
                 pass
         self.notebook.add(self._build_web_tab(), text="  📊 網頁額度  ")
-        grid = ttk.Frame(self.notebook, padding=(4, 0, 4, 0), style="Bg.TFrame")
-        self.notebook.add(grid, text="  API 額度（自動查詢）  ")
+        # API 分頁自己的工具列：「更新」「自動更新」只管 API，放在網頁分頁上方容易被以為也會更新網頁卡片
+        api_tab = ttk.Frame(self.notebook, style="Bg.TFrame")
+        self.notebook.add(api_tab, text="  API 額度（自動查詢）  ")
+        abar = ttk.Frame(api_tab, padding=(10, 8), style="Bg.TFrame")
+        abar.pack(fill="x")
+        self.api_btn = ttk.Button(abar, text="⟳ 更新 API 額度", style="Primary.TButton", command=self.refresh_all)
+        self.api_btn.pack(side="left")
+        ttk.Label(abar, text="自動更新：", style="Links.TLabel", background="#F1F3F4").pack(side="left", padx=(14, 2))
+        self.refresh_var = tk.StringVar(value=self._refresh_label())
+        cb = ttk.Combobox(abar, textvariable=self.refresh_var, values=list(REFRESH_CHOICES),
+                          state="readonly", width=8)
+        cb.pack(side="left")
+        cb.bind("<<ComboboxSelected>>", self._on_refresh_choice)
+        ttk.Label(abar, text="只查 DeepSeek、TypeSafe、Poe 的官方 API；不會讀網頁額度。", style="Links.TLabel",
+                  background="#F1F3F4").pack(side="left", padx=(12, 0))
+        grid = ttk.Frame(api_tab, padding=(4, 0, 4, 0), style="Bg.TFrame")
+        grid.pack(fill="both", expand=True)
         self.cards: dict[str, ProviderCard] = {}
         for i, key in enumerate(PROVIDERS):
             card = ProviderCard(grid, key, self.refresh_one, self.font)
@@ -964,6 +1144,23 @@ class App(tk.Tk):
             self.after(600, self.open_help)
         self._schedule_auto()
         self.after(5000, self._auto_update_check)
+        self._bind_keys()
+        self.after(800, self._tick_ext_status)
+
+    def _bind_keys(self) -> None:
+        """快捷鍵：F5／Ctrl+R 更新目前分頁、Esc 停止讀取、Ctrl+, 設定（子視窗按 Esc 關閉）。"""
+        def refresh(_e=None):
+            if self.notebook.index("current") == 0:
+                if not self.web_busy:
+                    self.read_web(None)
+            else:
+                self.refresh_all()
+            return "break"
+
+        for seq in ("<F5>", "<Control-r>", "<Control-R>"):
+            self.bind(seq, refresh)
+        self.bind("<Escape>", lambda _e: self.stop_web())
+        self.bind("<Control-comma>", lambda _e: self.open_settings())
 
     # ---- 樣式
     def _setup_style(self) -> None:
@@ -981,6 +1178,8 @@ class App(tk.Tk):
         s.configure("Links.TLabel", background="#F8F9FA", foreground="#3C4043")
         s.configure("AppTitle.TLabel", background="#FFFFFF", font=(f, 15, "bold"))
         s.configure("Card.TFrame", background="#FFFFFF", relief="solid", borderwidth=1)
+        s.configure("Primary.TButton", font=(f, 10, "bold"))
+        s.configure("ExtStatus.TLabel", background="#F1F3F4", font=(f, 9))
         s.configure("Inner.TFrame", background="#FFFFFF", relief="flat", borderwidth=0)
         s.configure("Card.TLabel", background="#FFFFFF")
         s.configure("CardTitle.TLabel", background="#FFFFFF", font=(f, 12, "bold"))
@@ -1197,21 +1396,32 @@ class App(tk.Tk):
         tab = ttk.Frame(self.notebook, style="Bg.TFrame")
         bar = ttk.Frame(tab, padding=(10, 8), style="Bg.TFrame")
         bar.pack(fill="x")
-        self.read_all_btn = ttk.Button(bar, text="▶ 全部讀取", command=lambda: self.read_web(None))
+        # 主操作：「▶ 全部讀取」讀取中直接變成「⏹ 停止讀取」（不佔兩格）；有沒讀到的才能按「↻ 重讀失敗」
+        self.read_all_btn = ttk.Button(bar, text="▶ 全部讀取", style="Primary.TButton", width=16,
+                                       command=self._read_or_stop)
         self.read_all_btn.pack(side="left")
-        self.stop_btn = ttk.Button(bar, text="⏹ 停止", command=self.stop_web, state="disabled")
-        self.stop_btn.pack(side="left", padx=(6, 0))
-        self.retry_btn = ttk.Button(bar, text="↻ 重讀失敗的", command=self.retry_failed, state="disabled")
+        Tooltip(self.read_all_btn, "讀取勾選的網站（F5）；讀取中再按一次停止（Esc）")
+        self.retry_btn = ttk.Button(bar, text="↻ 重讀失敗", command=self.retry_failed, state="disabled")
         self.retry_btn.pack(side="left", padx=(6, 0))
         Tooltip(self.retry_btn, lambda: ("只重讀這些沒讀到的網站：" + "、".join(self._site_name(k) for k in self._retry_keys()))
                 if self._retry_keys() else "全部都讀到了，沒有要重讀的網站。")
-        ttk.Button(bar, text="🧩 安裝擴充功能", command=self.open_extension_setup).pack(side="left", padx=(6, 0))
-        ttk.Button(bar, text="🏆 建議用哪家", command=self.open_ranking).pack(side="left", padx=(6, 0))
+        ttk.Button(bar, text="🏆 建議用哪家", command=self.open_ranking).pack(side="left", padx=(14, 0))
         ttk.Button(bar, text="☑ 選擇項目", command=self.open_site_picker).pack(side="left", padx=(6, 0))
-        ttk.Button(bar, text="🛠 網站規則", command=self.open_site_rules).pack(side="left", padx=(6, 0))
-        ttk.Button(bar, text="❓ 這是什麼？", command=lambda: self.open_help("web")).pack(side="left", padx=6)
-        self.web_hint = ttk.Label(bar, style="Links.TLabel", background="#F1F3F4", text=self._web_hint())
-        self.web_hint.pack(side="left", padx=8)
+        # 不常用的收進「⋯ 工具」
+        tools = ttk.Menubutton(bar, text="⋯ 工具")
+        menu = tk.Menu(tools, tearoff=False)
+        menu.add_command(label="🧩 安裝擴充功能", command=self.open_extension_setup)
+        menu.add_command(label="🛠 網站規則", command=self.open_site_rules)
+        menu.add_separator()
+        menu.add_command(label="❓ 網頁額度怎麼用", command=lambda: self.open_help("web"))
+        tools.configure(menu=menu)
+        tools.pack(side="left", padx=(6, 0))
+        # 擴充功能連線狀態：不用按讀取、等 30 秒才知道有沒有連上；按一下打開安裝／疑難排解
+        self.ext_status = ttk.Label(bar, text="", style="ExtStatus.TLabel", cursor="hand2")
+        self.ext_status.pack(side="right")
+        self.ext_status.bind("<Button-1>", lambda _e: self.open_extension_setup())
+        self._ext_tip = ""
+        Tooltip(self.ext_status, lambda: self._ext_tip)
         # 所有卡片中快到期的免費重設／限時優惠（有才顯示）
         self.deadline_bar = ttk.Label(tab, style="Deadline.TLabel", padding=(12, 5), text="")
         self._deadline_anchor = bar
@@ -1274,7 +1484,11 @@ class App(tk.Tk):
                                                 lambda k=key: self.open_web_login(k)),
                                                ("↗", "開啟：在瀏覽器打開這個服務",
                                                 lambda k=key: self.open_web_home(k))],
-                                is_web=True)
+                                is_web=True,
+                                actions={"login": lambda k=key: self.open_web_login(k),
+                                         "open": lambda k=key: self.open_web_home(k),
+                                         "rules": self.open_site_rules,
+                                         "ext": self.open_extension_setup})
             card.footer.configure(text="ℹ 尚未讀取。")
             self.web_cards[key] = card
         self._layout_web_cards()
@@ -1308,6 +1522,7 @@ class App(tk.Tk):
         win = tk.Toplevel(self)
         win.title("網站規則")
         win.transient(self)
+        close_on_escape(win)
         win.resizable(False, False)
         frm = ttk.Frame(win, padding=16)
         frm.pack(fill="both", expand=True)
@@ -1369,6 +1584,7 @@ class App(tk.Tk):
         win = tk.Toplevel(self)
         win.title("選擇要讀取的項目")
         win.transient(self)
+        close_on_escape(win)
         win.resizable(False, False)
         f = ttk.Frame(win, padding=14)
         f.pack(fill="both", expand=True)
@@ -1446,10 +1662,36 @@ class App(tk.Tk):
     def _web_mode(self) -> str:
         return self.settings["web"].get("mode") or "extension"
 
-    def _web_hint(self) -> str:
-        if self._web_mode() == "extension":
-            return "用你平常的瀏覽器（沿用登入）讀取各家用量頁面。第一次請先按「🧩 安裝擴充功能」。只在按下按鈕時讀取。"
-        return "用專用瀏覽器讀取各家用量頁面。第一次請先按各卡片的「登入」。只在按下按鈕時讀取。"
+    def _tick_ext_status(self) -> None:
+        """工具列右邊的擴充功能狀態（每 1.5 秒更新）。"""
+        try:
+            self._show_ext_status()
+        finally:
+            self.after(1500, self._tick_ext_status)
+
+    def _show_ext_status(self) -> None:
+        if self._web_mode() != "extension":
+            text, color = "專用瀏覽器模式", "#5F6368"
+            self._ext_tip = "用專用瀏覽器讀取：第一次請按各卡片的「🔑 登入」。可以在設定裡改回「平常的瀏覽器＋擴充功能」。"
+        else:
+            have = self.bridge.connected_version()
+            want = getattr(self, "_ext_want", "") or ext_bridge.extension_version()
+            self._ext_want = want
+            if self.bridge.connected() and have and have != want:
+                text, color = f"🟠 擴充功能要重新載入（v{have} → v{want}）", "#B06000"
+                self._ext_tip = "到 chrome://extensions 在「AI Usage Dashboard 連接器」按 ⟳ 重新載入。按一下看步驟。"
+            elif self.bridge.connected():
+                text, color = "🟢 擴充功能已連線", "#1E8E3E"
+                self._ext_tip = f"擴充功能 v{have or want}，本機埠 {self.bridge.base.rsplit(':', 1)[-1]}。"
+            elif self.bridge.pair_problem:
+                text, color = "🔴 擴充功能配對失敗", "#D93025"
+                self._ext_tip = self.bridge.pair_problem
+            else:
+                text, color = "🟡 尚未偵測到擴充功能", "#B06000"
+                self._ext_tip = ("沒安裝、被停用、或瀏覽器沒開時會這樣（讀取時程式會試著開分頁叫醒它）。"
+                                 "按一下看安裝步驟。")
+        if self.ext_status.cget("text") != text:
+            self.ext_status.configure(text=text, foreground=color)
 
     def open_extension_setup(self) -> None:
         ExtensionDialog(self, self.font, self.settings["web"].get("browser") or "chrome")
@@ -1598,27 +1840,41 @@ class App(tk.Tk):
     def _site_name(self, key: str) -> str:
         return web_reader.DEFAULT_SITES.get(key, {}).get("name", key).replace(" 訂閱", "")
 
+    def _can_stop(self) -> bool:
+        return self.web_busy and bool(self.web_progress.pending()) and (
+            self._web_mode() == "extension" or (self.agy_reading and not self.browser_running))
+
+    def _read_or_stop(self) -> None:
+        """主按鈕：沒在讀就「全部讀取」，讀取中就「停止讀取」。"""
+        if self.web_busy:
+            if self._can_stop():
+                self.stop_web()
+        else:
+            self.read_web(None)
+
     def _update_web_buttons(self) -> None:
-        if not hasattr(self, "stop_btn"):
+        if not hasattr(self, "read_all_btn"):
             return
         busy = getattr(self, "web_busy", False)
-        can_stop = busy and bool(self.web_progress.pending()) and (
-            self._web_mode() == "extension" or (self.agy_reading and not self.browser_running))
-        self.stop_btn.configure(state="normal" if can_stop else "disabled")
         retry = self._retry_keys()
         self.retry_btn.configure(state="normal" if not busy and retry else "disabled",
-                                 text=f"↻ 重讀失敗的 ({len(retry)})" if retry else "↻ 重讀失敗的")
+                                 text=f"↻ 重讀失敗 ({len(retry)})" if retry else "↻ 重讀失敗")
         if hasattr(self, "api_btn"):  # API 查詢中：「⟳ 更新 API 額度」也變灰色
             self.api_btn.configure(state="disabled" if self.pending else "normal")
-        # 讀取中：「▶ 全部讀取」和每張網頁卡片的 ⟳ 都變灰色，讀完（或按停止）才能再按
+        # 讀取中：主按鈕變成「⏹ 停止讀取 (3/14)」（還不能停的時候是灰色的「讀取中…」），卡片的 ⟳ 變灰色
         prog = self.web_progress
-        label = (f"讀取中 ({len(prog.done)}/{len(prog.keys)})…" if busy and prog.pending() else "▶ 全部讀取")
-        self.read_all_btn.configure(state="disabled" if busy else "normal", text=label)
+        count = f" ({len(prog.done)}/{len(prog.keys)})" if prog.keys else ""
+        if not busy:
+            self.read_all_btn.configure(state="normal", text="▶ 全部讀取")
+        elif self._can_stop():
+            self.read_all_btn.configure(state="normal", text="⏹ 停止讀取" + count)
+        else:
+            self.read_all_btn.configure(state="disabled", text="讀取中" + count + "…")
         for card in self.web_cards.values():
             card.set_refresh_enabled(not busy)
 
     def stop_web(self) -> None:
-        """「⏹ 停止」：讀完的卡片照常顯示，還沒讀完的改顯示上次的資料，可以馬上再按「讀取」。"""
+        """「⏹ 停止讀取」：讀完的卡片照常顯示，還沒讀完的改顯示上次的資料，可以馬上再按「讀取」。"""
         if not self.web_busy:
             return
         self.web_progress.stopped = True
@@ -1804,12 +2060,11 @@ class App(tk.Tk):
         total = max(1, self.web_grid.winfo_height())
         self.web_canvas.yview_moveto(max(0.0, (card.winfo_y() - 6) / total))
         card.focus_set()
+        card.flash()
 
     def _update_ranking_hint(self) -> None:
         """讀取後更新總覽列（原本工具列上的「建議先用」文字已移到總覽列）。"""
         self._update_overview()
-        if self.overview.winfo_ismapped():
-            self.web_hint.configure(text="總覽依建議優先順序排列，點一格會跳到那張卡片。")
 
     def open_help(self, select: str | None = None) -> None:
         HelpDialog(self, self.font, select=select, on_open_settings=self.open_settings)
@@ -1891,7 +2146,7 @@ class App(tk.Tk):
                     card.set_idle()
 
     def _after_settings_saved(self) -> None:
-        self.web_hint.configure(text=self._web_hint())
+        self._show_ext_status()
         self._revive_enabled_cards()
         self._layout_web_cards()
         self._update_ranking_hint()
