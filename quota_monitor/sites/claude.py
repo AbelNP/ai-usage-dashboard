@@ -24,6 +24,9 @@ _BONUS_RE = re.compile(r"^(?:可用|可享)?\s*(\d+(?:\.\d+)?)\s*(?:倍久?|x(?:
 _PEAK_RE = re.compile(r"^(?:最高|最多|up to)\s*(\d+(?:\.\d+)?)\s*(?:倍|x|×)$", re.I)
 _WEEK_RE = re.compile(r"^(?:本週|本周|this week)$", re.I)
 _PCT_LINE_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*[%％]$")
+# 本週細項是產品名稱（Claude Code、對話、Cowork）；碰到另一種用量或區段的名稱就停，留給一般解析
+_NOT_DETAIL_RE = re.compile(r"額外|额外|extra|額度|额度|credits?|使用量|用量|usage|上限|limit|工作階段|session|"
+                            r"本週|本周|每週|每周|week|月|month|點數|点数|sonnet|opus|模型|model", re.I)
 _BONUS_END_RE = re.compile(r"^(?:於\s*)?(.{2,20}?)\s*(?:結束|结束|截止|ends?)$|^ends?\s+(.{2,20})$", re.I)
 
 
@@ -71,7 +74,8 @@ def parse_claude_week(text: str) -> tuple[list[Metric], str, set[int]]:
     # 主列百分比後面：一行名稱、一行百分比，一組一組接下去（名稱短、不是下一段的標題）
     while i + 1 < len(lines) and len(rows) < 8:
         name, pct = lines[i], _PCT_LINE_RE.match(lines[i + 1])
-        if not pct or not (1 <= len(name) <= 24) or _RESET_LINE_RE.search(name) or _PCT_LINE_RE.match(name):
+        if (not pct or not (1 <= len(name) <= 24) or _RESET_LINE_RE.search(name) or _PCT_LINE_RE.match(name)
+                or _NOT_DETAIL_RE.search(name)):
             break
         rows.append(Metric("　└ " + name, f"{pct.group(1)}%"))
         used.update((i, i + 1))

@@ -317,14 +317,20 @@ def cmd_api(args, settings, out) -> int:
     if bad:
         raise SystemExit(f"不認得的服務：{', '.join(bad)}（可用：{', '.join(PROVIDERS)}）")
     data = [result_dict(k, r) for k, r in fetch_api(names, settings).items()]
+    enabled = {k for k in names if settings["providers"].get(k, {}).get("enabled", True)}
     for d in data:
         d.pop("stale", None)
+        d["enabled"] = d["key"] in enabled
 
     def show():
         for d in data:
             print_result(d, out)
+        if not enabled:
+            print("⚠ 要查的服務都已在設定中停用，這次沒有查詢。", file=out)
     emit({"providers": data}, args.json, show, out)
-    return EXIT_ERROR if all(d["status"] == "error" for d in data) else EXIT_OK
+    # 結束碼只看有啟用的服務：停用的不算成功、也不算失敗；全部停用＝沒有查詢，回 1
+    checked = [d for d in data if d["enabled"]]
+    return EXIT_ERROR if not checked or all(d["status"] == "error" for d in checked) else EXIT_OK
 
 
 def cmd_recommend(args, settings, out, err) -> int:

@@ -39,7 +39,8 @@ def _re(pattern: str) -> Optional[re.Pattern]:
 
 
 def _has_usage(res: ProviderResult) -> bool:
-    return any(m.label != "方案" for m in res.metrics)
+    from .providers.base import has_real_usage
+    return has_real_usage(res)
 
 
 def diagnose(res: ProviderResult, key: str, rules: dict, mode: str = "extension") -> Optional[dict]:

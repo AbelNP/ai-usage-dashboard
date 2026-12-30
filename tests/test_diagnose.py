@@ -4,6 +4,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _isolate  # noqa: E402,F401（測試一律用暫存的 %APPDATA%）
 from quota_monitor import diagnose, site_rules  # noqa: E402
 from quota_monitor.providers.base import Metric, ProviderResult  # noqa: E402
 from quota_monitor.web_reader import LOGIN_HINT_EXTENSION, result_from_text  # noqa: E402

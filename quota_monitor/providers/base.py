@@ -57,6 +57,16 @@ class ProviderResult:
 
 # ---- 錯誤訊息裡不能出現金鑰 ----
 # requests 遇到金鑰含換行等字元時，錯誤訊息會把整個標頭值（Bearer sk-…）印出來；
+# 程式依設定自己補上的列（不是從網頁讀到的）：只有這些時不算讀到用量。
+# 快取、重讀清單、診斷、健康燈號都用這一份判斷，才不會一邊說「沒讀到」、一邊亮綠燈。
+DERIVED_LABELS = frozenset({"方案", "點數重設", "下次重設"})
+
+
+def has_real_usage(res: "ProviderResult") -> bool:
+    """有讀到網頁上的用量（不只是方案名稱或依設定推算的重設時間）。"""
+    return any(m.label not in DERIVED_LABELS for m in res.metrics)
+
+
 # 這裡把讀過的金鑰都記下來，錯誤訊息顯示或寫進 JSON 前一律換成「***」。
 _SECRETS: set[str] = set()
 _SECRETS_LOCK = threading.Lock()

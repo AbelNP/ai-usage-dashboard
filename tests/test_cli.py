@@ -19,6 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ext_helper import paired_extension_dir  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _isolate  # noqa: E402,F401（測試一律用暫存的 %APPDATA%）
 from quota_monitor import cli, web_reader, config, web_cache  # noqa: E402
 from quota_monitor.providers.base import Metric, ProviderResult  # noqa: E402
 

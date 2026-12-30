@@ -7,16 +7,19 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
+from typing import Optional
 
 try:
     import keyring
-    from keyring.errors import KeyringError
+    from keyring.errors import KeyringError, PasswordDeleteError
 except ImportError:  # pragma: no cover
     keyring = None
     KeyringError = Exception
+    PasswordDeleteError = Exception
 
 # 程式已改名為 AI Usage Dashboard，但存放位置與認證管理員的服務名稱保留舊名 AIQuotaMonitor：
 # 改了會讓舊使用者的金鑰、設定、已載入的擴充功能路徑全部找不到。
@@ -62,15 +65,17 @@ ENV_VARS = {
 }
 
 
-def config_dir() -> Path:
+def config_dir(create: bool = True) -> Path:
+    """設定資料夾。只是要讀檔時傳 create=False：唯讀環境、權限受限的帳號也不會因為建資料夾失敗而當掉。"""
     base = os.environ.get("APPDATA") or str(Path.home() / ".config")
     d = Path(base) / "AIQuotaMonitor"
-    d.mkdir(parents=True, exist_ok=True)
+    if create:
+        d.mkdir(parents=True, exist_ok=True)
     return d
 
 
-def config_path() -> Path:
-    return config_dir() / "config.json"
+def config_path(create: bool = True) -> Path:
+    return config_dir(create) / "config.json"
 
 
 def _merge(default: dict, loaded: dict) -> dict:
@@ -84,17 +89,66 @@ def _merge(default: dict, loaded: dict) -> dict:
     return out
 
 
+# 設定檔讀取有問題時的說明（主視窗啟動後顯示一次）；PROTECT＝原檔還沒備份好，自動儲存一律跳過，免得蓋掉原本的設定
+LOAD_PROBLEM = ""
+PROTECT = False
+
+
+def _clean(settings: dict) -> dict:
+    """檔案裡被改壞的小地方（某個網站的設定是 null 或文字）：丟掉那一項、用預設，不讓後面的程式出錯。"""
+    web = settings.get("web")
+    if isinstance(web, dict):
+        for sec in ("sites", "weekly_reset", "monthly_reset"):
+            if isinstance(web.get(sec), dict):
+                web[sec] = {k: v for k, v in web[sec].items() if isinstance(v, dict)}
+    return settings
+
+
+def _backup(p: Path) -> Optional[Path]:
+    dst = p.with_name(f"config.json.corrupt-{time.strftime('%Y%m%d-%H%M%S')}")
+    try:
+        shutil.copy2(p, dst)
+        return dst
+    except OSError:
+        return None
+
+
 def load_settings() -> dict:
-    p = config_path()
-    if p.exists():
+    """讀設定。檔案不存在才當成第一次使用；讀不到或壞掉時保留原檔（先備份），不會被預設值蓋掉。"""
+    global LOAD_PROBLEM, PROTECT
+    LOAD_PROBLEM, PROTECT = "", False
+    defaults = json.loads(json.dumps(DEFAULT_SETTINGS))
+    p = config_path(create=False)
+    if not p.exists():
+        return defaults
+    text = None
+    for i in range(3):  # 防毒軟體、另一個程式剛好在寫：等一下再讀
         try:
-            raw = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                schema = raw.get("schema", 1)
-                return _migrate(_merge(DEFAULT_SETTINGS, raw), schema if isinstance(schema, int) else 1)
-        except (OSError, ValueError, TypeError, AttributeError, KeyError):
-            pass  # 設定檔壞掉：用預設值（不會覆寫，按「儲存」時才寫回）
-    return json.loads(json.dumps(DEFAULT_SETTINGS))
+            text = p.read_text(encoding="utf-8")
+            break
+        except OSError:
+            time.sleep(0.2 * (i + 1))
+    if text is None:
+        LOAD_PROBLEM = "讀不到設定檔（可能被其他程式鎖住），這次用預設設定；為了不蓋掉原本的設定，自動儲存會先跳過。"
+        PROTECT = True
+        defaults["help_shown"] = True
+        return defaults
+    try:
+        raw = json.loads(text)
+        if not isinstance(raw, dict):
+            raise ValueError("不是一組設定")
+        schema = raw.get("schema", 1)
+        schema = schema if isinstance(schema, int) and not isinstance(schema, bool) else 1
+        return _migrate(_clean(_merge(DEFAULT_SETTINGS, raw)), schema)
+    except (ValueError, TypeError, AttributeError, KeyError):
+        bak = _backup(p)
+        if bak:
+            LOAD_PROBLEM = f"設定檔損壞，已備份到 {bak.name}（同一個資料夾），這次用預設設定。"
+        else:
+            LOAD_PROBLEM = "設定檔損壞、也無法備份，這次用預設設定；為了不蓋掉原本的設定，自動儲存會先跳過。"
+            PROTECT = True
+        defaults["help_shown"] = True  # 不是第一次使用：不要跳出說明、也不要因此自動存檔
+        return defaults
 
 
 # 舊版（schema 9 以前）的預設值：只用來讓已經在用的人升級後維持原樣，新安裝的不會有
@@ -144,12 +198,11 @@ def _migrate(settings: dict, schema: int) -> dict:
     return settings
 
 
-def save_settings(settings: dict) -> None:
-    """先寫到暫存檔再取代：寫到一半當機或斷電，原本的設定檔不會只剩一半。"""
-    path = config_path()
-    tmp = path.with_name(f"config.{os.getpid()}.{threading.get_ident()}.tmp")
+def atomic_write(path: Path, text: str) -> None:
+    """先寫到暫存檔（檔名帶程式和執行緒編號）再取代：寫到一半當機或斷電，原本的檔案不會只剩一半。"""
+    tmp = path.with_name(f"{path.stem}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
-        tmp.write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.write_text(text, encoding="utf-8")
         for i in range(10):
             try:
                 os.replace(tmp, path)
@@ -163,6 +216,18 @@ def save_settings(settings: dict) -> None:
             tmp.unlink()
         except OSError:
             pass
+
+
+def save_settings(settings: dict, force: bool = False) -> None:
+    """寫回設定檔（atomic_write）。
+
+    設定檔讀不到或壞掉、又沒備份成功（PROTECT）時，自動儲存（視窗位置、更新檢查時間…）一律跳過；
+    只有使用者在設定視窗按「儲存」（force=True）才寫回。"""
+    global PROTECT
+    if PROTECT and not force:
+        return
+    atomic_write(config_path(), json.dumps(settings, ensure_ascii=False, indent=2))
+    PROTECT = False  # 已經用使用者確認過的內容寫回
 
 
 def get_secret(provider: str, field: str, include_env: bool = True) -> str:
@@ -182,12 +247,25 @@ def set_secret(provider: str, field: str, value: str) -> None:
         raise RuntimeError("未安裝 keyring 套件，無法安全儲存金鑰。")
     key = f"{provider}.{field}"
     if value:
-        keyring.set_password(SERVICE, key, value)
-    else:
         try:
-            keyring.delete_password(SERVICE, key)
-        except KeyringError:
-            pass
+            keyring.set_password(SERVICE, key, value)
+        except KeyringError as exc:
+            raise RuntimeError(f"Windows 認證管理員沒有存下 {key}（{type(exc).__name__}）。") from None
+        return
+    try:
+        keyring.delete_password(SERVICE, key)
+        return
+    except PasswordDeleteError:
+        pass  # 通常是本來就沒有這筆：下面再確認一次
+    except KeyringError as exc:
+        raise RuntimeError(f"Windows 認證管理員刪不掉 {key}（{type(exc).__name__}）：金鑰可能還在。") from None
+    # 刪除失敗時，只有確定已經不存在才算成功；讀不到（權限、後端壞掉）就不能說已刪除
+    try:
+        still = keyring.get_password(SERVICE, key)
+    except KeyringError as exc:
+        raise RuntimeError(f"無法確認 {key} 是否已從 Windows 認證管理員刪除（{type(exc).__name__}）。") from None
+    if still:
+        raise RuntimeError(f"Windows 認證管理員刪不掉 {key}：金鑰還在。")
 
 
 def get_secrets(provider: str, include_env: bool = True) -> dict:

@@ -20,6 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ext_helper import paired_extension_dir  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _isolate  # noqa: E402,F401（測試一律用暫存的 %APPDATA%）
 from quota_monitor import web_cache, web_reader  # noqa: E402
 from quota_monitor.providers import PROVIDERS, poe_provider  # noqa: E402
 from quota_monitor.sites.github_copilot import parse_github_copilot  # noqa: E402
@@ -423,6 +425,16 @@ CLAUDE_WEEK_PAGE = """<html><head><title>Claude</title></head><body>
 </body></html>"""
 
 
+# 「本週」同一列有兩個沒有文字的圖示按鈕：看不出哪個是展開，一個都不能點
+CLAUDE_WEEK_AMBIGUOUS = """<html><head><title>Claude</title></head><body>
+<div>您的使用量</div><div>目前工作階段</div><div>於 下午3:30 重設</div><div>19%</div>
+<div style="display:flex;gap:8px"><div>本週</div>
+  <button style="width:20px;height:20px" onclick="document.body.insertAdjacentHTML('beforeend', '<div>CLICKED-A</div>')"></button>
+  <button style="width:20px;height:20px" onclick="document.body.insertAdjacentHTML('beforeend', '<div>CLICKED-B</div>')"></button></div>
+<div>星期一上午9:00 重設</div><div>17%</div>
+</body></html>"""
+
+
 class UsageApiHandler(BaseHTTPRequestHandler):
     logged_in = True
 
@@ -441,6 +453,8 @@ class UsageApiHandler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path in ("/claude-page", "/settings/usage"):
             return self._send(200, CLAUDE_PAGE, "text/html")
+        if u.path == "/claude-week-ambiguous":
+            return self._send(200, CLAUDE_WEEK_AMBIGUOUS, "text/html")
         if u.path == "/claude-week":
             return self._send(200, CLAUDE_WEEK_PAGE, "text/html")
         if u.path == "/claude-no-dialog":  # 網址的 #settings/usage 沒有打開設定視窗
@@ -562,6 +576,14 @@ class RealUsageApiTests(unittest.TestCase):
         k = next(i for i, (lb, _) in enumerate(rows) if lb.startswith("每週（所有模型"))
         self.assertEqual(rows[k + 1:k + 4], [("　└ Claude Code", "8%"), ("　└ 對話", "8%"), ("　└ Cowork", "1%")])
         self.assertIn("節日加碼 最高 2 倍", res.metrics[k].hint)
+
+    def test_claude_week_ambiguous_toggle_is_not_clicked(self):
+        """同一列有兩個圖示按鈕：不點任何一個，只記錄原因；主額度照樣顯示。"""
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        res = self._read(True, only=[("claude", "Claude 訂閱", "/claude-week-ambiguous#settings/usage")])["claude"]
+        log = res.raw.get("click_log", "")
+        self.assertIn("看不出是哪一個", log)
+        self.assertNotIn("CLICKED", res.raw.get("extra_text", ""))
 
     def test_usage_apis(self):
         sys.path.insert(0, str(Path(__file__).resolve().parent))

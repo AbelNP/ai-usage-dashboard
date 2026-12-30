@@ -50,7 +50,7 @@ aiud recommend --live --json -q --timeout 300
 | 結束碼 | 意思 |
 |---|---|
 | 0 | 成功；`read`／`recommend --live` 是每個網站都讀到新資料 |
-| 1 | 錯誤（例如還沒同意使用說明、不是擴充功能模式、擴充功能沒回應），或要讀的網站全部沒讀到；`api` 是全部服務都失敗 |
+| 1 | 錯誤（例如還沒同意使用說明、不是擴充功能模式、擴充功能沒回應），或要讀的網站全部沒讀到；`api` 是有啟用的服務全部失敗，或要查的服務全部停用（停用的服務不算進結束碼） |
 | 2 | 指令用法錯誤（例如不認得的網站代號） |
 | 3 | 部分網站沒讀到：其他網站照常輸出；`--json` 的 `failed` 列出沒讀到的網站代號 |
 
@@ -105,7 +105,7 @@ aiud recommend --live --json -q --timeout 300
 - `remaining`：最緊的那個上限還剩多少（0～1），沒有比例時是 `null`。
 - 加 `--live` 時另有 `failed`。
 
-`api`：`{"schema": 1, "providers": [...]}`，每一項的欄位同 `sites[]`（沒有 `stale`）。
+`api`：`{"schema": 1, "providers": [...]}`，每一項的欄位同 `sites[]`（沒有 `stale`），另有 `enabled`（是否在設定中啟用）。
 
 `sites`：`{"schema": 1, "sites": [{"key": …, "name": …, "enabled": true, "url": …}]}`。
 

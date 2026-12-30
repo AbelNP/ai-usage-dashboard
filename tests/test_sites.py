@@ -2,6 +2,10 @@ import json
 import unittest
 from urllib.parse import urlsplit
 
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _isolate  # noqa: E402,F401（測試一律用暫存的 %APPDATA%）
 from quota_monitor import ext_bridge, links, web_reader
 from quota_monitor.sites import ADAPTERS, ORDER
 

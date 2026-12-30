@@ -11,6 +11,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _isolate  # noqa: E402,F401（測試一律用暫存的 %APPDATA%）
 from quota_monitor import web_reader  # noqa: E402
 
 CLAUDE_LIKE = """

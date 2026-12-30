@@ -36,8 +36,8 @@ def bundled_path() -> Path:
     return base / "quota_monitor" / "chrome_extension" / "site_rules.json"
 
 
-def override_path() -> Path:
-    return config.config_dir() / "site_rules.json"
+def override_path(create: bool = True) -> Path:
+    return config.config_dir(create) / "site_rules.json"
 
 
 def _version_tuple(v: str) -> tuple:
@@ -125,7 +125,10 @@ def load() -> dict:
     """目前要用的規則：修補檔比內建新就用修補檔。回傳的 dict 多一個 _origin（bundled／override）。"""
     bundled = _read(bundled_path()) or {"format": FORMAT, "version": 0, "sites": {}, "diagnose": {}}
     rules = dict(bundled, _origin="bundled")
-    patch = _read(override_path())
+    try:
+        patch = _read(override_path(create=False))
+    except OSError:
+        patch = None  # 設定資料夾讀不到：用內建規則
     if patch and patch["version"] > bundled["version"]:
         rules = dict(patch, _origin="override")
     return rules
@@ -145,9 +148,7 @@ def summary(rules: Optional[dict] = None) -> str:
 def install(data: dict) -> None:
     """把一份規則存成修補檔（先檢查）。"""
     validate(data)
-    tmp = override_path().with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(override_path())
+    config.atomic_write(override_path(), json.dumps(data, ensure_ascii=False, indent=2))
 
 
 def reset() -> None:

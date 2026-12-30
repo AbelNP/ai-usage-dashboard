@@ -20,14 +20,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ext_helper import TEST_PORTS, paired_extension_dir  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _isolate  # noqa: E402,F401（測試一律用暫存的 %APPDATA%）
 from quota_monitor import ext_bridge, web_reader  # noqa: E402
 from quota_monitor.providers.base import Metric  # noqa: E402
 from test_web_reader import Handler as SiteHandler  # noqa: E402
 
 
-def post(url, body):
+def post(url, body, headers=None):
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json", **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=5) as r:
             return r.status
@@ -152,6 +154,51 @@ class SimulatedExtensionTests(unittest.TestCase):
         self.assertTrue(self.bridge.wait_connected(3))
         return s
 
+    def test_websocket_silent_client_times_out(self):
+        """連進來卻不回答配對確認的本機程式：時間到就斷線，不會讓執行緒永遠卡住。"""
+        old = ext_bridge.WS_AUTH_TIMEOUT
+        ext_bridge.WS_AUTH_TIMEOUT = 0.5
+        try:
+            s, head = self._ws_connect("chrome-extension://abcdefghijklmnop")
+            self.assertIn("101", head.split("\r\n")[0])
+            json.loads(self._ws_recv(s))
+            s.settimeout(5)
+            self.assertEqual(s.recv(10), b"")  # 程式關閉連線
+            s.close()
+        finally:
+            ext_bridge.WS_AUTH_TIMEOUT = old
+
+    def test_post_from_web_page_is_rejected(self):
+        """網頁（有自己的 Origin）或不是 JSON 的請求一律拒收，就算猜到 token 也一樣。"""
+        url = self.bridge.base + "/aiqm/hello"
+        self.assertEqual(post(url, {"token": "x"}, {"Origin": "https://evil.example"}), 403)
+        self.assertEqual(post(url, {"token": "x"}, {"Content-Type": "text/plain"}), 415)
+
+    def test_prepare_extension_removes_old_files(self):
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": tempfile.mkdtemp()}):
+            dst = ext_bridge.prepare_extension()
+            (dst / "sites" / "removed_site.js").write_text("// 舊版的網站", encoding="utf-8")
+            dst2 = ext_bridge.prepare_extension()
+            self.assertFalse((dst2 / "sites" / "removed_site.js").exists())
+            self.assertTrue((dst2 / "manifest.json").exists())
+            self.assertTrue((dst2 / ext_bridge.PAIR_FILE).exists())
+
+    def test_websocket_frames(self):
+        """分段送來的訊息接起來；讀不滿（中途斷線）、超過 125 位元組的 ping 都當成連線結束。"""
+        import io
+        import struct as st
+
+        def frame(op, data, fin=True):
+            return st.pack("!BB", (0x80 if fin else 0) | op, len(data)) + data
+
+        def read(raw):
+            return ext_bridge._WsConn(None, io.BytesIO(raw)).read_message()
+
+        self.assertEqual(read(frame(0x1, b'{"a":', fin=False) + frame(0x0, b'1}')), '{"a":1}')
+        self.assertIsNone(read(frame(0x1, b"abcdef")[:-2]))
+        self.assertIsNone(read(st.pack("!BBH", 0x89, 126, 200) + b"x" * 200))
+        self.assertIsNone(read(frame(0x0, b"orphan")))
+
     def test_websocket_rejects_unpaired(self):
         """沒有配對碼（舊版）或配對碼不對的連線：不當成自己的擴充功能，也不送工作過去。"""
         for hello, problem in (({"type": "hello", "version": "1.21.0"}, ext_bridge.UNPAIRED),
@@ -230,6 +277,7 @@ class SimulatedExtensionTests(unittest.TestCase):
         self.assertTrue(ext_bridge.url_allowed("https://app.klingai.com/x"))
         self.assertFalse(ext_bridge.url_allowed("https://evil.example/claude.ai"))
         self.assertFalse(ext_bridge.url_allowed("http://claude.ai/"))
+        self.assertFalse(ext_bridge.url_allowed("http://127.0.0.1:8080/admin"))  # 本機網址不是可以讀的網站
         self.assertFalse(ext_bridge.url_allowed("https://claude.ai.evil.example/"))
         self.assertIn("claude.ai", ext_bridge.allowed_hosts())
         self.assertNotIn("127.0.0.1", ext_bridge.allowed_hosts())

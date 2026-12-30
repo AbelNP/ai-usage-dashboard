@@ -4,7 +4,11 @@
 (() => {
   // user_credit：即夢／Dreamina 的積分（不含 user_credit_history）；account/point：可靈的靈感值
   const WANT = /GetUserQuotaSummary|GetUserAccountSettings|user_credit(?![_a-z])|account\/point(?![_a-z])/;
-  const caps = (window.__aiudCaps = window.__aiudCaps || {});
+  // 不可列舉：網頁自己的程式用 Object.keys(window) 之類的方式看不到它
+  if (!Object.prototype.hasOwnProperty.call(window, "__aiudCaps")) {
+    Object.defineProperty(window, "__aiudCaps", { value: {}, enumerable: false, configurable: false, writable: false });
+  }
+  const caps = window.__aiudCaps;
   const keep = (url, text) => {
     const m = WANT.exec(String(url || ""));
     if (m && typeof text === "string" && text) caps[m[0]] = { text: text.slice(0, 200000), at: Date.now() };
@@ -12,7 +16,8 @@
   const origFetch = window.fetch;
   if (typeof origFetch === "function") {
     window.fetch = function (input, init) {
-      const url = typeof input === "string" ? input : (input && input.url) || "";
+      // 網址可以是文字、Request（.url）或 URL 物件（.href）
+      const url = typeof input === "string" ? input : (input && (input.url || input.href)) || "";
       const p = origFetch.apply(this, arguments);
       if (WANT.test(url)) {
         p.then((r) => r.clone().text().then((t) => keep(url, t))).catch(() => {});
@@ -22,19 +27,22 @@
   }
   const X = window.XMLHttpRequest && window.XMLHttpRequest.prototype;
   if (X) {
+    const urls = new WeakMap();  // 每個 XHR 開的網址（不在 XHR 物件上加屬性）
     const open = X.open;
     X.open = function (method, url) {
-      this.__aiudUrl = url;
+      urls.set(this, String(url || ""));
       return open.apply(this, arguments);
     };
     const send = X.send;
     X.send = function () {
-      if (WANT.test(String(this.__aiudUrl || ""))) {
+      const url = urls.get(this) || "";
+      if (WANT.test(url)) {
+        // once：同一個 XHR 重複使用時不會越掛越多個
         this.addEventListener("load", () => {
           try {
-            if (this.responseType === "" || this.responseType === "text") keep(this.__aiudUrl, this.responseText);
+            if (this.responseType === "" || this.responseType === "text") keep(url, this.responseText);
           } catch (e) { /* ignore */ }
-        });
+        }, { once: true });
       }
       return send.apply(this, arguments);
     };

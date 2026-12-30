@@ -42,7 +42,7 @@ from typing import Callable, Optional
 from urllib.parse import parse_qs, urlparse
 
 from . import config, site_rules
-from .providers.base import ProviderResult
+from .providers.base import ProviderResult, has_real_usage
 from .web_reader import LOGIN_HINT_EXTENSION, result_from_text
 
 HELLO_TIMEOUT = 30.0     # 打開瀏覽器後，等擴充功能回應的時間（秒）
@@ -97,8 +97,18 @@ def prepare_extension() -> Path:
     dst = installed_extension_dir()
     dst.mkdir(parents=True, exist_ok=True)
     # 連子資料夾（lib/、sites/）一起複製；配對碼另外寫，不從程式資料夾複製
-    shutil.copytree(bundled_extension_dir(), dst, dirs_exist_ok=True,
+    src = bundled_extension_dir()
+    shutil.copytree(src, dst, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc", PAIR_FILE))
+    # 新版拿掉的檔案（例如移除的網站腳本）：從安裝位置刪掉，不要一直留著舊版的程式
+    for f in sorted(dst.rglob("*"), reverse=True):
+        rel = f.relative_to(dst)
+        if rel.as_posix() == PAIR_FILE or (src / rel).exists():
+            continue
+        try:
+            f.rmdir() if f.is_dir() else f.unlink()
+        except OSError:
+            pass
     write_pair(dst)
     return dst
 
@@ -159,12 +169,16 @@ def _host_patterns() -> list[tuple[str, str]]:
 
 
 def url_allowed(url: str) -> bool:
-    """擴充功能能不能讀這個網址（必須在 manifest.json 申請的網站裡）。"""
+    """擴充功能能不能讀這個網址（必須是 manifest.json 申請的 https 網站）。
+
+    http://127.0.0.1 的權限只是擴充功能和程式通訊用：本機網址（開發伺服器、管理後台）不能設成要讀的網站。"""
     try:
         u = urlparse(url)
     except ValueError:
         return False
     host = (u.hostname or "").lower()
+    if u.scheme != "https":
+        return False
     for scheme, pat in _host_patterns():
         if u.scheme != scheme or not host:
             continue
@@ -240,6 +254,11 @@ class Job:
     finished: bool = False
     cancelled: bool = False  # 使用者按了「停止」
     last_activity: float = field(default_factory=time.monotonic)
+    inflight: int = 0  # 已經從待讀清單拿掉、還在處理（解析、on_result）的結果數
+
+
+WS_AUTH_TIMEOUT = 10  # 秒：連進來後要在這段時間內完成配對確認
+WS_IDLE_TIMEOUT = 90  # 秒：確認後多久沒收到任何訊息（擴充功能每 20 秒 ping 一次）就當成斷線
 
 
 class _WsConn:
@@ -272,22 +291,37 @@ class _WsConn:
             self.closed = True
             return False
 
+    def _read_exact(self, n: int) -> Optional[bytes]:
+        """剛好讀 n 個位元組；連線中途斷掉（讀不滿）回傳 None，不會把半截資料當成訊息。"""
+        buf = b""
+        while len(buf) < n:
+            chunk = self.rfile.read(n - len(buf))
+            if not chunk:
+                return None
+            buf += chunk
+        return buf
+
     def read_message(self) -> Optional[str]:
-        """讀一則文字訊息；連線關閉時回傳 None。"""
+        """讀一則文字訊息（分成好幾段送來的也接起來）；連線關閉或資料不合規定時回傳 None。"""
+        parts: Optional[bytearray] = None  # 分段訊息累積到一半
         while True:
-            head = self.rfile.read(2)
-            if len(head) < 2:
+            head = self._read_exact(2)
+            if head is None:
                 return None
-            op = head[0] & 0x0F
-            n = head[1] & 0x7F
+            fin, op, n = head[0] & 0x80, head[0] & 0x0F, head[1] & 0x7F
             if n == 126:
-                n = struct.unpack("!H", self.rfile.read(2))[0]
+                ext = self._read_exact(2)
+                n = struct.unpack("!H", ext)[0] if ext else -1
             elif n == 127:
-                n = struct.unpack("!Q", self.rfile.read(8))[0]
-            if n > MAX_BODY:
+                ext = self._read_exact(8)
+                n = struct.unpack("!Q", ext)[0] if ext else -1
+            if n < 0 or n > MAX_BODY or (op >= 0x8 and (n > 125 or not fin)):
+                return None  # 控制訊息（關閉、ping）最多 125 位元組、不能分段
+            mask = self._read_exact(4) if head[1] & 0x80 else b""
+            data = self._read_exact(n) if n else b""
+            if mask is None or data is None:
                 return None
-            mask = self.rfile.read(4) if head[1] & 0x80 else b""
-            payload = bytearray(self.rfile.read(n))
+            payload = bytearray(data)
             if mask:
                 for i in range(len(payload)):
                     payload[i] ^= mask[i % 4]
@@ -296,8 +330,23 @@ class _WsConn:
             if op == 0x9:  # ping → pong
                 self._send_raw(struct.pack("!BB", 0x8A, len(payload)) + bytes(payload))
                 continue
-            if op == 0x1:
-                return payload.decode("utf-8", "replace")
+            if op == 0xA:  # pong
+                continue
+            if op == 0x1 and parts is None:
+                if fin:
+                    return payload.decode("utf-8", "replace")
+                parts = payload
+                continue
+            if op == 0x0 and parts is not None:  # 分段訊息的後續
+                parts += payload
+                if len(parts) > MAX_BODY:
+                    return None
+                if fin:
+                    return parts.decode("utf-8", "replace")
+                continue
+            if op in (0x0, 0x1):
+                return None  # 順序不對（沒有開頭的後續段、或上一則還沒收完又開新的）
+            # 其他（二進位訊息）：不需要，略過
 
     def close(self) -> None:
         self.closed = True
@@ -313,6 +362,8 @@ class Bridge:
         self._server: ThreadingHTTPServer | None = None
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
+        self._server_lock = threading.Lock()  # 同時有兩個執行緒要用伺服器時，只開一個
+        self._idle = threading.Condition(self._lock)  # 等還在處理的結果做完，才送出「讀完」
         self._ws: Optional[_WsConn] = None
         self.ports = ports
         self.opener = opener  # 測試用：取代「打開瀏覽器」
@@ -337,6 +388,10 @@ class Bridge:
         return f"http://127.0.0.1:{self._ensure_server().server_port}"
 
     def _ensure_server(self) -> ThreadingHTTPServer:
+        with self._server_lock:
+            return self._ensure_server_locked()
+
+    def _ensure_server_locked(self) -> ThreadingHTTPServer:
         if self._server is None:
             bridge = self
 
@@ -494,6 +549,10 @@ class Bridge:
             job.finished = True
             left = [k for k in job.sites if k in job.pending]
             job.pending.clear()
+            # 最後一個網站的結果可能還在另一個執行緒裡處理：等它交出結果，「讀完」才不會比它先到
+            end = time.monotonic() + 30
+            while job.inflight > 0 and time.monotonic() < end:
+                self._idle.wait(end - time.monotonic())
         if left or error:
             # 這次讀取提早結束（逾時、出錯）：通知擴充功能停下來、關掉分頁，下一次讀取才不會被當成「正在忙」
             ws = self._ws
@@ -522,6 +581,15 @@ class Bridge:
                 return
             job.pending.discard(key)
             job.last_activity = time.monotonic()
+            job.inflight += 1
+        try:
+            self._make_result(job, key, data)
+        finally:
+            with self._lock:
+                job.inflight -= 1
+                self._idle.notify_all()
+
+    def _make_result(self, job: Job, key: str, data: dict) -> None:
         name, url = job.sites[key]
         if data.get("offsite") and job.ext_version and job.ext_version != extension_version():
             res = ProviderResult(name, errors=[
@@ -548,7 +616,7 @@ class Bridge:
             log = str(data.get("click_log") or "")[:800]
             if log:
                 res.raw["click_log"] = log
-                if not any(m.label != "方案" for m in res.metrics):
+                if not has_real_usage(res):
                     res.notes.append("自動處理紀錄（讀不到用量時請截圖給開發者）：" + log)
             if data.get("extra_text"):
                 res.raw["extra_text"] = str(data["extra_text"])[:50_000]
@@ -590,6 +658,9 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
         conn = _WsConn(self.connection, self.rfile)
         bridge = self.bridge
+        # 還沒確認身分的連線 10 秒內要回答；確認後擴充功能每 20 秒會送一次 ping，90 秒沒消息就當成斷線
+        # （不然任何本機程式連進來不說話，這條執行緒會永遠卡住）
+        self.connection.settimeout(WS_AUTH_TIMEOUT)
         # 互相確認身分：先送挑戰，擴充功能用配對碼回答對了，才把這條連線當成「自己的擴充功能」
         nonce = secrets.token_hex(16)
         authed = False
@@ -624,6 +695,7 @@ class _Handler(BaseHTTPRequestHandler):
                         {"type": "welcome", "proof": sign(bridge.secret, f"app|{their}")})):
                     break
                 authed = True
+                self.connection.settimeout(WS_IDLE_TIMEOUT)
                 bridge.pair_problem = ""
                 old = bridge._ws
                 bridge._ws = conn
@@ -679,6 +751,13 @@ setTimeout(function () {{
             return self._send(400, "bad length")
         if length > MAX_BODY:
             return self._send(413, "too large")
+        # 只收擴充功能送來的 JSON：網頁（有自己的 Origin）或表單送來的一律拒收（token 之外多一道防線）
+        origin = self.headers.get("Origin", "")
+        if origin and not origin.startswith(("chrome-extension://", "extension://")):
+            return self._send(403, "forbidden")
+        ctype = self.headers.get("Content-Type", "")
+        if ctype and not ctype.lower().startswith("application/json"):
+            return self._send(415, "json only")
         try:
             data = json.loads(self.rfile.read(length) or b"{}")
         except ValueError:

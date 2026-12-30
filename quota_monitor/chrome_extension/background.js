@@ -70,8 +70,12 @@ async function jobProblem(job) {
   return "";
 }
 
-// 只讀 manifest.json 申請過的網站（程式送來的網址不在裡面就不開）
-const HOSTS = (chrome.runtime.getManifest().host_permissions || []).map((p) => {
+// 只讀 manifest.json 申請過的網站（程式送來的網址不在裡面就不開）。
+// http://127.0.0.1 的權限只是給擴充功能和程式通訊用，不是可以讀的網站：本機網址一律不開
+// （測試用的擴充功能複本會把下面這行換成 true，才能讀測試網頁）
+const ALLOW_LOCAL_SITES = false;
+const HOSTS = (chrome.runtime.getManifest().host_permissions || []).filter((p) =>
+  ALLOW_LOCAL_SITES || p.startsWith("https://")).map((p) => {
   const m = /^(https?):\/\/([^/]+)\//.exec(p);
   return m ? { scheme: m[1], host: m[2].toLowerCase() } : null;
 }).filter(Boolean);
@@ -570,7 +574,7 @@ async function readSite(site, rules, job) {
         let how = "已點 " + r.desc;
         if (!(await opened(i))) {
           if (r.hasXY) {
-            const err = await trustedClick(tab.id, r.x, r.y);
+            const err = await trustedClick(tab.id, r.x, r.y, step);
             how += err ? "；" + err : "；沒反應，改用真實點擊";
             await sleep(1500);
           } else {
@@ -644,7 +648,7 @@ async function readSite(site, rules, job) {
           // 3) 還是沒有：背景分頁的畫面被瀏覽器暫停了，把分頁短暫切到前景再等 6 秒，讀完切回原本的分頁
           let got = await waitFor(4000);
           if (!got && hit.hasXY && !(job && job.cancelled)) {
-            const err = await trustedClick(tab.id, hit.x, hit.y);
+            const err = await trustedClick(tab.id, hit.x, hit.y, { text: extraTab.text });
             clickLog.push(err ? "真實點擊分頁：" + err : "分頁沒換內容，改用真實點擊");
             got = await waitFor(5000);
           }

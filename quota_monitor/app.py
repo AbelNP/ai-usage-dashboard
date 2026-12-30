@@ -843,12 +843,18 @@ class SettingsDialog(tk.Toplevel):
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror("無法儲存", describe_error(exc), parent=self)
             return
+        done = []
         try:
             for key, field, value in secrets_to_write:
                 config.set_secret(key, field, value)
-            config.save_settings(new)
+                done.append(f"{key}.{field}")
+            config.save_settings(new, force=True)  # 使用者按了儲存：設定檔先前讀不到時也寫回
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror("無法儲存", describe_error(exc), parent=self)
+            # 金鑰是一筆一筆寫的：說清楚哪些已經寫入，不要把部分成功講成全部失敗（或全部成功）
+            msg = describe_error(exc)
+            if done:
+                msg += "\n\n這些金鑰已經更新：" + "、".join(done) + "\n其他設定還沒有儲存，設定視窗保持開著。"
+            messagebox.showerror("無法儲存", msg, parent=self)
             return
         # 主視窗和設定視窗共用同一個設定物件：儲存成功後才換成新內容
         self.settings.clear()
@@ -879,6 +885,10 @@ class App(tk.Tk):
         self.results: queue.Queue = queue.Queue()
         self.executor = ThreadPoolExecutor(max_workers=3)
         self.pending: set[str] = set()
+        # API 查詢的世代：停用或換了設定／金鑰後，還在路上的舊查詢結果就丟掉（不更新卡片）
+        self.api_gen: dict[str, int] = {}
+        self.api_inflight: dict[str, tuple] = {}  # 正在查詢的那次用的（設定, 金鑰）
+        self.api_rerun: set[str] = set()  # 舊查詢做完後要用新設定再查一次
         self.lock = threading.Lock()
         self.auto_job: str | None = None
 
@@ -946,6 +956,8 @@ class App(tk.Tk):
         self.after(60_000, self._tick_ages)
         self.after(150, self._poll)
         self.after(300, self.refresh_all)
+        if config.LOAD_PROBLEM:
+            self.after(900, lambda: messagebox.showwarning("設定檔", config.LOAD_PROBLEM, parent=self))
         if not self.settings.get("help_shown"):
             self.settings["help_shown"] = True  # 第一次使用：自動打開說明
             config.save_settings(self.settings)
@@ -1011,24 +1023,48 @@ class App(tk.Tk):
         ps = self.settings["providers"][key]
         card = self.cards[key]
         if not ps.get("enabled", True):
+            with self.lock:
+                self.api_gen[key] = self.api_gen.get(key, 0) + 1  # 還在路上的查詢作廢
+                self.api_rerun.discard(key)
             card.set_disabled()
             return
-        with self.lock:
-            if key in self.pending:
-                return
-            self.pending.add(key)
-        card.set_loading()
-        self._update_statusbar()
         secrets = config.get_secrets(key)
         settings = dict(ps)
-        self.executor.submit(self._worker, key, settings, secrets)
+        with self.lock:
+            if key in self.pending:
+                if self.api_inflight.get(key) != (settings, secrets):
+                    # 查詢途中換了設定或金鑰：舊結果作廢，做完後用新設定再查一次
+                    self.api_gen[key] = self.api_gen.get(key, 0) + 1
+                    self.api_rerun.add(key)
+                return
+            self.pending.add(key)
+            self.api_gen[key] = gen = self.api_gen.get(key, 0) + 1
+            self.api_inflight[key] = (settings, secrets)
+        card.set_loading()
+        self._update_statusbar()
+        self.executor.submit(self._worker, key, settings, secrets, gen)
 
-    def _worker(self, key: str, settings: dict, secrets: dict) -> None:
+    def _worker(self, key: str, settings: dict, secrets: dict, gen: int = 0) -> None:
         try:
             res = PROVIDERS[key].fetch(settings, secrets)
         except Exception as exc:  # noqa: BLE001
             res = ProviderResult(BRAND[key][0], errors=[describe_error(exc)])
+        res.raw["api_gen"] = gen
         self.results.put(("api", key, res))
+
+    def _api_done(self, key: str, res) -> bool:
+        """API 查詢回來：清掉等待標記；回傳這個結果還算不算數（停用、換設定之後的舊結果不算）。"""
+        with self.lock:
+            self.pending.discard(key)
+            self.api_inflight.pop(key, None)
+            raw = getattr(res, "raw", None)
+            gen = raw.pop("api_gen", 0) if isinstance(raw, dict) else 0
+            current = gen in (0, self.api_gen.get(key, 0))
+            rerun = key in self.api_rerun
+            self.api_rerun.discard(key)
+        if rerun:
+            self.after(0, lambda: self.refresh_one(key))
+        return current and not rerun
 
     def _poll(self) -> None:
         # 一則結果處理出錯，不能讓整個輪詢停掉（不然之後的卡片都會一直停在「讀取中」）
@@ -1050,9 +1086,7 @@ class App(tk.Tk):
         msg = f"處理讀取結果時發生錯誤：{describe_error(exc)}（請按「讀取」再試一次；一直發生請回報）"
         try:
             if kind == "api":
-                with self.lock:
-                    self.pending.discard(key)
-                if key in self.cards:
+                if self._api_done(key, _res) and key in self.cards:
                     self.cards[key].show_result(ProviderResult(BRAND[key][0], errors=[msg]))
             elif kind in ("agy", "agy_fail") and key != self.read_gen:
                 pass  # 停止或重讀之前的 agy 結果：不管它
@@ -1077,8 +1111,11 @@ class App(tk.Tk):
 
     def _handle_result(self, kind: str, key, res) -> None:
         if kind == "api":
-            with self.lock:
-                self.pending.discard(key)
+            if not self._api_done(key, res):
+                return  # 停用或換了設定之後才回來的舊結果
+            if not self.settings["providers"].get(key, {}).get("enabled", True):
+                self.cards[key].set_disabled()
+                return
             self.cards[key].show_result(res)
         elif kind == "web":
             self._show_web(key, res)
@@ -1095,6 +1132,7 @@ class App(tk.Tk):
             self._finish_pending(res)
             self._web_idle()
         elif kind == "update":
+            self._checking_update = False
             self._update_checked(bool(key), res)
         elif kind == "agy_fail":
             # agy 指令讀不到：改用原本的瀏覽器讀取（正在讀其他網站就等讀完再補；按了停止就不補）
@@ -1115,9 +1153,19 @@ class App(tk.Tk):
         res = pipeline.finish_web_result(res, key, self.settings, lead_note=lead)
         self.web_progress.record(key, res)
         self.web_cards[key].show_result(res)
-        self._update_ranking_hint()
-        self._update_deadline_bar()
+        self._schedule_overview()
 
+
+    def _schedule_overview(self) -> None:
+        """總覽列和到期提醒列：全部讀取時每讀完一站就重畫會閃爍、卡住畫面，合併成 0.15 秒內畫一次。"""
+        if getattr(self, "_overview_job", None):
+            self.after_cancel(self._overview_job)
+
+        def run():
+            self._overview_job = None
+            self._update_ranking_hint()
+            self._update_deadline_bar()
+        self._overview_job = self.after(150, run)
     def _finish_pending(self, msg: str = "", only: list[str] | None = None) -> None:
         """讀取結束（或停止）時還沒有結果的卡片：不要一直停在「查詢中」，改顯示上次的資料或原因。"""
         stopped = self.web_progress.stopped
@@ -1194,6 +1242,11 @@ class App(tk.Tk):
         canvas.bind("<Configure>", on_resize)
 
         def wheel(event):
+            try:
+                if event.widget.winfo_toplevel() is not self:
+                    return  # 在說明、設定等子視窗裡捲動：不要帶動後面的主畫面
+            except (AttributeError, tk.TclError):
+                return
             if canvas.yview() == (0.0, 1.0):
                 return  # 不需要捲動
             step = -1 if getattr(event, "num", 0) == 4 or getattr(event, "delta", 0) > 0 else 1
@@ -1274,6 +1327,7 @@ class App(tk.Tk):
             info.configure(text=site_rules.summary(r) + "\n修補檔位置：" + str(site_rules.override_path()))
 
         def check():
+            check_btn.configure(state="disabled")  # 檢查中：不能連按（不會同時下載、寫檔好幾次）
             msg.configure(text="檢查中…")
             win.update_idletasks()
 
@@ -1283,6 +1337,7 @@ class App(tk.Tk):
                 def show():
                     if not win.winfo_exists():  # 檢查完之前視窗已經關了
                         return
+                    check_btn.configure(state="normal")
                     msg.configure(text=("✔ " if ok else "") + text)
                     refresh()
                 self.after(0, show)
@@ -1302,7 +1357,8 @@ class App(tk.Tk):
 
         btns = ttk.Frame(frm)
         btns.pack(fill="x")
-        ttk.Button(btns, text="檢查更新", command=check).pack(side="left")
+        check_btn = ttk.Button(btns, text="檢查更新", command=check)
+        check_btn.pack(side="left")
         ttk.Button(btns, text="還原內建規則", command=restore).pack(side="left", padx=6)
         ttk.Button(btns, text="開啟資料夾", command=open_folder).pack(side="left")
         ttk.Button(btns, text="關閉", command=win.destroy).pack(side="right")
@@ -1772,7 +1828,11 @@ class App(tk.Tk):
             self.update_btn.pack(side="left", padx=(12, 0))
 
     def check_updates(self, manual: bool = True) -> None:
-        """在背景向 GitHub 查最新的正式版；結果交給 _poll 在主執行緒處理。"""
+        """在背景向 GitHub 查最新的正式版；結果交給 _poll 在主執行緒處理。查詢中再按不會重複查。"""
+        if getattr(self, "_checking_update", False):
+            return
+        self._checking_update = True
+
         def job():
             try:
                 res = updater.latest_release()
@@ -1781,6 +1841,13 @@ class App(tk.Tk):
             self.results.put(("update", "manual" if manual else "", res))
         threading.Thread(target=job, daemon=True).start()
 
+    def _dialog_parent(self):
+        """訊息視窗要蓋在哪個視窗上：設定視窗開著（獨佔操作）時蓋在它上面，不然 Windows 上會卡住。"""
+        try:
+            return self.grab_current() or self
+        except tk.TclError:
+            return self
+
     def _update_checked(self, manual: bool, res) -> None:
         import time
         if isinstance(res, updater.NoReleaseYet):
@@ -1788,11 +1855,11 @@ class App(tk.Tk):
             updater.remember(self.settings, None)
             config.save_settings(self.settings)
             if manual:
-                messagebox.showinfo("檢查新版本", f"GitHub 上還沒有正式版（目前 v{__version__}）。", parent=self)
+                messagebox.showinfo("檢查新版本", f"GitHub 上還沒有正式版（目前 v{__version__}）。", parent=self._dialog_parent())
             return
         if isinstance(res, Exception):
             if manual:
-                messagebox.showerror("檢查新版本", "無法連到 GitHub 檢查新版本：\n" + describe_error(res), parent=self)
+                messagebox.showerror("檢查新版本", "無法連到 GitHub 檢查新版本：\n" + describe_error(res), parent=self._dialog_parent())
             return  # 自動檢查失敗就安靜跳過，下次啟動再查
         self.settings["last_update_check"] = int(time.time())
         updater.remember(self.settings, res)
@@ -1800,13 +1867,13 @@ class App(tk.Tk):
         if res and updater.is_newer(res.version):
             self._show_update(res)
             if manual and messagebox.askyesno(
-                    "檢查新版本", f"有新版 v{res.version}（目前 v{__version__}）。\n要打開下載頁嗎？", parent=self):
+                    "檢查新版本", f"有新版 v{res.version}（目前 v{__version__}）。\n要打開下載頁嗎？", parent=self._dialog_parent()):
                 webbrowser.open(self.update_url)
         else:
             if self.update_btn.winfo_ismapped():
                 self.update_btn.pack_forget()
             if manual:
-                messagebox.showinfo("檢查新版本", f"目前 v{__version__} 已是最新版。", parent=self)
+                messagebox.showinfo("檢查新版本", f"目前 v{__version__} 已是最新版。", parent=self._dialog_parent())
 
     def open_settings(self) -> None:
         SettingsDialog(self, self.settings, on_save=self._after_settings_saved)

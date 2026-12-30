@@ -99,7 +99,7 @@ def needs_reread(res: ProviderResult) -> bool:
         return True
     if raw.get("plan") == "free" or raw.get("merged_into"):
         return False
-    return not any(m.label not in web_cache.DERIVED_LABELS for m in res.metrics)
+    return not web_cache.has_real_usage(res)
 
 
 class ReadProgress:

@@ -107,10 +107,10 @@ function acquireExclusive() {
   return prev.then(() => release);
 }
 
-async function trustedClick(tabId, x, y) {
+async function trustedClick(tabId, x, y, step) {
   const release = await acquireExclusive();
   try {
-    return await trustedClickNow(tabId, x, y);
+    return await trustedClickNow(tabId, x, y, step);
   } finally {
     release();
   }
@@ -169,7 +169,7 @@ async function pointProblem(tabId, x, y) {
   }
 }
 
-async function trustedClickNow(tabId, x, y) {
+async function trustedClickNow(tabId, x, y, step) {
   const target = { tabId };
   try {
     await chrome.debugger.attach(target, "1.3");
@@ -177,8 +177,14 @@ async function trustedClickNow(tabId, x, y) {
     return "無法使用真實點擊：" + ((e && e.message) || e);
   }
   try {
-    // 偵錯提示列出現可能讓畫面移動：等一下再確認座標上的按鈕
+    // 偵錯提示列出現會讓整個畫面往下移：等一下，重新找一次同一個按鈕現在的位置（只找不點），
+    // 再確認那個位置上的按鈕；不然可能點到原本按鈕下面的另一個按鈕
     await sleep(300);
+    if (step) {
+      const again = await clickStep(tabId, step, true);
+      if (!again.ok) return "畫面變了，找不到原本的按鈕，不點";
+      if (again.hasXY) { x = again.x; y = again.y; }
+    }
     const problem = await pointProblem(tabId, x, y);
     if (problem) return problem;
     const send = (type, extra = {}) => chrome.debugger.sendCommand(target, "Input.dispatchMouseEvent",
@@ -425,19 +431,31 @@ function expandInPage(textSrc, neverSrc) {
   const lr = label.getBoundingClientRect();
   const cy = lr.top + lr.height / 2;
   const sameRow = (el) => { const r = box(el); return r && Math.abs(r.top + r.height / 2 - cy) < 40; };
+  // 只點「確定是這一列、而且只有一個」的展開開關；看不出是哪一個就不點（只記錄，卡片照樣顯示主額度）
   let toggle = null;
-  for (let n = label, d = 0; n && n !== document.body && d < 5 && !toggle; n = n.parentElement, d++) {
+  // 1) 包住標籤的展開開關（整列就是一個按鈕）
+  for (let n = label, d = 0; n && n !== document.body && d < 5; n = n.parentElement, d++) {
     if (n.hasAttribute("aria-expanded")) { toggle = n; break; }
-    toggle = [...n.querySelectorAll("[aria-expanded]")].find(sameRow) || null;
   }
-  if (!toggle) toggle = label.closest("button, [role='button']");
+  // 2) 同一列裡的展開開關：要剛好一個
   if (!toggle) {
-    // 只有圖示（⌄）的小按鈕，和標籤在同一列
     for (let n = label.parentElement, d = 0; n && n !== document.body && d < 4 && !toggle; n = n.parentElement, d++) {
-      toggle = [...n.querySelectorAll("button, [role='button']")].find((b) => sameRow(b) && !lines(b).length) || null;
+      const hits = [...n.querySelectorAll("[aria-expanded]")].filter(sameRow);
+      if (hits.length > 1) return "MISS:同一列有 " + hits.length + " 個展開開關，看不出是哪一個";
+      if (hits.length === 1) toggle = hits[0];
     }
   }
-  if (!toggle) toggle = label;
+  // 3) 包住標籤的按鈕
+  if (!toggle) toggle = label.closest("button, [role='button']");
+  // 4) 同一列只有圖示（⌄）的小按鈕：也要剛好一個
+  if (!toggle) {
+    for (let n = label.parentElement, d = 0; n && n !== document.body && d < 4 && !toggle; n = n.parentElement, d++) {
+      const hits = [...n.querySelectorAll("button, [role='button']")].filter((b) => sameRow(b) && !lines(b).length);
+      if (hits.length > 1) return "MISS:同一列有 " + hits.length + " 個圖示按鈕，看不出是哪一個";
+      if (hits.length === 1) toggle = hits[0];
+    }
+  }
+  if (!toggle) return "MISS:找不到展開按鈕";
   if (toggle.getAttribute("aria-expanded") === "true") return "OPEN";
   const what = [toggle.getAttribute("aria-label"), toggle.getAttribute("title"),
                 ...lines(toggle).filter((x) => !/\d.*(重設|重置|重设|resets?)/i.test(x))].filter(Boolean).join(" ").slice(0, 200);

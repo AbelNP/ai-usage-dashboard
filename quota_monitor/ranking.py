@@ -72,8 +72,10 @@ def _hours_until(text: str, now: datetime) -> Optional[float]:
         if target <= now:
             target += timedelta(days=7)
     elif m := TIME_RE.search(text):
-        target = now.replace(hour=_hour24(m.group(1), int(m.group(2))) % 24, minute=int(m.group(3)),
-                             second=0, microsecond=0)
+        hour, minute = _hour24(m.group(1), int(m.group(2))), int(m.group(3))
+        # 只有「24:00」當成隔天 0 點；25:00 這種不合理的時間交給 replace 拋出 ValueError（回傳 None）
+        extra = timedelta(days=1) if (hour, minute) == (24, 0) else timedelta()
+        target = now.replace(hour=0 if extra else hour, minute=minute, second=0, microsecond=0) + extra
         if target <= now:
             target += timedelta(days=1)
     if target is None:
@@ -83,7 +85,10 @@ def _hours_until(text: str, now: datetime) -> Optional[float]:
 
 def _month_day(now: datetime, month: int, day: int, hour: int, minute: int) -> Optional[datetime]:
     try:
-        t = datetime(now.year, month, day, hour % 24, minute)
+        if (hour, minute) == (24, 0):  # 「12/11 24:00」＝12/12 0 點
+            t = datetime(now.year, month, day) + timedelta(days=1)
+        else:
+            t = datetime(now.year, month, day, hour, minute)  # 25:00、12:99 → ValueError
     except ValueError:
         return None
     if t < now - timedelta(days=1):  # 12 月看到「1/10」＝明年
@@ -177,6 +182,8 @@ def _stale_reason(res: ProviderResult, now: datetime, read_at: Optional[datetime
 
 def rank_one(key: str, name: str, res: Optional[ProviderResult], now: Optional[datetime] = None) -> Rank:
     now = now or datetime.now()
+    if now.tzinfo is not None:
+        now = now.astimezone().replace(tzinfo=None)  # 統一成本地時間（read_at 也是），才能相減
     if res is None or (res.errors and not res.metrics):
         return Rank(key, name, "未讀取", None, "", None, "尚未讀取或讀取失敗，按「讀取」後再看。", -1.0)
     if (other := res.raw.get("merged_into")):

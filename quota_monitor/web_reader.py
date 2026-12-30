@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
-from .providers.base import Metric, ProviderResult
+from .providers.base import Metric, ProviderResult, has_real_usage
 from .sites import ADAPTERS
 
 # 各網站的設定與專屬解析都在 sites/ 底下（一個網站一個檔案）；這裡只留共用的文字、日期、點數處理
@@ -972,7 +972,7 @@ def apply_weekly_reset(res: ProviderResult, weekday: int, hhmm: str,
     這次什麼都沒讀到（例如停在人機驗證頁）就不加：否則只有設定算出來的重設時間，
     卡片會被當成讀取成功（顯示「正常」、不改顯示上次的數字、也不顯示讀不到的原因）。
     """
-    if not any(m.label != "方案" for m in res.metrics):
+    if not has_real_usage(res):
         return
     now = now or datetime.now()
     t = next_weekly_reset(weekday, hhmm, now)
@@ -1038,7 +1038,7 @@ def next_monthly_reset(day: int, hhmm: str, now: Optional[datetime] = None) -> d
 def apply_monthly_reset(res: ProviderResult, day: int, hhmm: str,
                         now: Optional[datetime] = None) -> None:
     """網頁沒寫重設時間的點數制網站：依設定的「每月幾號幾點」顯示下次重設與倒數。"""
-    if not any(m.label != "方案" for m in res.metrics):
+    if not has_real_usage(res):
         return  # 沒讀到用量：不補「點數重設」（不然這張卡片會被當成讀取成功、蓋掉上次的點數）
     if any(any(w in f"{m.label} {m.hint}".lower() for w in RESET_WORDS) and m.value
            for m in res.metrics):

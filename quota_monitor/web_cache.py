@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import threading
@@ -16,7 +17,7 @@ from datetime import datetime
 from typing import Optional
 
 from . import config
-from .providers.base import Metric, ProviderResult
+from .providers.base import DERIVED_LABELS, Metric, ProviderResult, has_real_usage  # noqa: F401
 
 STALE_MINUTES = 60  # 超過這麼久沒有重新讀取：顯示 Stale
 
@@ -43,18 +44,16 @@ def describe(res: ProviderResult, key: str, mode: str, parsed_by_site: bool) -> 
     return {"source": f"{browser} 用量頁", "level": "low"}
 
 
-# 程式依設定自己補上的列（不是從網頁讀到的）：只有這些時不算讀到用量
-DERIVED_LABELS = {"方案", "點數重設", "下次重設"}
+# 「只有方案／推算的重設時間不算讀到」：DERIVED_LABELS、has_real_usage 在 providers/base.py（大家共用）
 
 
 def is_good(res: ProviderResult) -> bool:
     """讀到可用的數字（不只是方案名稱或依設定推算的重設時間）、沒有錯誤：才算成功，才寫進快取。"""
-    useful = [m for m in res.metrics if m.label not in DERIVED_LABELS]
-    return bool(useful) and not res.errors
+    return has_real_usage(res) and not res.errors
 
 
-def _path():
-    return config.config_dir() / "web_cache.json"
+def _path(create: bool = True):
+    return config.config_dir(create) / "web_cache.json"
 
 
 class CacheUnreadable(OSError):
@@ -65,9 +64,9 @@ def _read_all() -> dict:
     """讀整份快取。檔案不存在或內容壞掉＝空的；暫時讀不到（鎖住、權限）稍等重試，還是不行就丟 CacheUnreadable。"""
     for i in range(10):
         try:
-            data = json.loads(_path().read_text(encoding="utf-8"))
+            data = json.loads(_path(create=False).read_text(encoding="utf-8"))
             return data if isinstance(data, dict) else {}
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             return {}
         except ValueError:
             return {}
@@ -183,29 +182,55 @@ def _aware(dt: datetime) -> datetime:
     return dt.astimezone() if dt.tzinfo is None else dt
 
 
+def _num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _metric(m) -> Metric:
+    """快取裡的一列 → Metric；型別不對（檔案被改壞）就丟 ValueError，這個網站當成沒有快取。"""
+    if not isinstance(m, dict) or not isinstance(m.get("label"), str) or not isinstance(m.get("value", ""), str):
+        raise ValueError("快取的一列格式不對")
+    out = Metric(**{k: v for k, v in m.items() if k in Metric.__dataclass_fields__})
+    for f in ("ratio", "deadline_hours"):
+        if getattr(out, f) is not None and not _num(getattr(out, f)):
+            raise ValueError(f"快取的 {f} 不是數字")
+    if out.slices:
+        if not isinstance(out.slices, list) or not all(
+                isinstance(s, (list, tuple)) and len(s) == 2 and isinstance(s[0], str) and _num(s[1])
+                for s in out.slices):
+            raise ValueError("快取的圓餅圖資料格式不對")
+        out.slices = [tuple(s) for s in out.slices]
+    if not isinstance(out.hint, str):
+        raise ValueError("快取的說明不是文字")
+    return out
+
+
 def cached_result(key: str, now: Optional[datetime] = None, why: str = "") -> Optional[ProviderResult]:
-    """把上次成功讀取的資料做成一張「Stale」結果；沒有快取就回傳 None。"""
-    entry = load_all().get(key)
-    if not entry:
-        return None
+    """把上次成功讀取的資料做成一張「Stale」結果；沒有快取（或這個網站的快取壞掉）就回傳 None。
+
+    每個網站各自檢查：一個網站的快取被改壞，只有它要重新讀，其他網站照常顯示、程式也照常啟動。"""
     try:
-        fetched = _aware(datetime.fromisoformat(entry["fetched_at"]))
-        metrics = [Metric(**{k: v for k, v in m.items() if k in Metric.__dataclass_fields__})
-                   for m in entry.get("metrics", [])]
-    except (KeyError, TypeError, ValueError):
+        return _cached_result(key, now, why)
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
         return None
+
+
+def _cached_result(key: str, now: Optional[datetime], why: str) -> Optional[ProviderResult]:
+    entry = load_all().get(key)
+    if not entry or not isinstance(entry, dict):
+        return None
+    fetched = _aware(datetime.fromisoformat(entry["fetched_at"]))
+    metrics = [_metric(m) for m in entry.get("metrics", [])]
     now = _aware(now or datetime.now())
     age_h = max(0.0, (now - fetched).total_seconds() / 3600)
     expired = 0
     for m in metrics:
-        if m.slices:
-            m.slices = [tuple(s) for s in m.slices]
         if m.deadline_hours is not None:  # 到期倒數要扣掉經過的時間，文字也跟著重算
             was = m.deadline_hours
             m.deadline_hours = max(0.0, m.deadline_hours - age_h)
             expired += _refresh_countdown(m, was)
     res = ProviderResult(entry.get("provider", key), metrics=metrics, fetched_at=fetched)
-    prov = dict(entry.get("provenance") or {})
+    prov = dict(entry["provenance"]) if isinstance(entry.get("provenance"), dict) else {}
     prov["cached"] = True
     res.raw = {"plan": entry.get("plan", ""), "provenance": prov}
     if isinstance(entry.get("merged_into"), str) and entry["merged_into"]:
